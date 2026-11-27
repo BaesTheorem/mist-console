@@ -1,0 +1,114 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyobjc-framework-WebKit", "pyobjc-framework-Cocoa"]
+# ///
+"""Measure what a page costs while it animates, in the system WKWebView (the
+desktop app's real engine), off screen.
+
+    bin/webview-cost PAGE.html|URL [SECONDS] [WIDTH HEIGHT]
+
+Prints one JSON line: frames per second the page got, and the CPU share of the
+web view's WebContent process and of its GPU process over the run.
+
+Two things make the number valid:
+- An off-screen window counts as occluded, and WebKit then stops animation
+  frames (0.1 fps measured on 2026-11-26). The script turns occlusion detection
+  off, and it prints fps so you can see that frames ran. A result with a low
+  fps is not a measurement.
+- For an http URL (the live Console), every non-GET request is answered inside
+  the page, so the probe cannot change server state (/active-chat, /last-chat).
+
+Compare against a page without the feature: the difference is the feature's cost.
+"""
+import json
+import subprocess
+import sys
+import time
+
+from AppKit import NSApplication, NSApplicationActivationPolicyProhibited, NSWindow
+from Foundation import NSURL, NSDate, NSMakeRect, NSRunLoop, NSURLRequest
+from WebKit import WKUserScript, WKWebView, WKWebViewConfiguration
+
+PAGE = sys.argv[1]
+SEC = float(sys.argv[2]) if len(sys.argv) > 2 else 16.0
+W, H = (int(sys.argv[3]), int(sys.argv[4])) if len(sys.argv) > 4 else (1120, 728)
+GUARD = """(function(){
+  const of = window.fetch;
+  window.fetch = function(input, init){
+    const m = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (m !== 'GET' && m !== 'HEAD') return Promise.resolve(new Response('{}', {status: 200, headers: {'Content-Type': 'application/json'}}));
+    return of.apply(this, arguments);
+  };
+  const oo = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(m){ this.__m = (m || 'GET').toUpperCase(); return oo.apply(this, arguments); };
+  const os = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function(){ if (this.__m !== 'GET' && this.__m !== 'HEAD') return; return os.apply(this, arguments); };
+  navigator.sendBeacon = function(){ return true; };
+})();"""
+
+
+def pids(name):
+    out = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
+    return {int(p) for p in out}
+
+
+def cpu_seconds(pid):
+    out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    if not out:
+        return None
+    return sum(float(x) * 60 ** i for i, x in enumerate(reversed(out.replace(",", ".").split(":"))))
+
+
+def pump(sec):
+    NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(sec))
+
+
+def js(wv, code):
+    box = {}
+    wv.evaluateJavaScript_completionHandler_(code, lambda r, e: box.update(res=r, err=e))
+    while "res" not in box:
+        pump(0.05)
+    return box["res"]
+
+
+gpu_before = pids("com.apple.WebKit.GPU")
+app = NSApplication.sharedApplication()
+app.setActivationPolicy_(NSApplicationActivationPolicyProhibited)
+cfg = WKWebViewConfiguration.alloc().init()
+remote = "://" in PAGE
+if remote:
+    cfg.userContentController().addUserScript_(WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(GUARD, 0, False))
+win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-4000, 0, W, H), 1 | 2 | 8, 2, False)
+wv = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, W, H), cfg)
+win.setContentView_(wv)
+win.orderBack_(None)
+try:
+    wv._setWindowOcclusionDetectionEnabled_(False)
+except Exception as e:  # noqa: BLE001  the switch is private API; report its absence, the fps line shows the effect
+    print("occlusion switch unavailable:", e, file=sys.stderr)
+if remote:
+    wv.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(PAGE)))
+else:
+    fu = NSURL.fileURLWithPath_(PAGE)
+    wv.loadFileURL_allowingReadAccessToURL_(fu, fu.URLByDeletingLastPathComponent())
+pump(5)
+web = int(wv._webProcessIdentifier())
+gpu = sorted(pids("com.apple.WebKit.GPU") - gpu_before)
+js(wv, "window.__raf=0;(function f(){window.__raf++;requestAnimationFrame(f)})();1")
+before = {p: cpu_seconds(p) for p in [web, *gpu]}
+t0 = time.time()
+pump(SEC)
+dt = time.time() - t0
+after = {p: cpu_seconds(p) for p in [web, *gpu]}
+frames = js(wv, "window.__raf")
+
+
+def pct(p):
+    if before.get(p) is None or after.get(p) is None:
+        return None
+    return round(100 * (after[p] - before[p]) / dt, 1)
+
+
+print(json.dumps({"page": PAGE.split("/")[-1], "fps": round(frames / dt, 1), "webcontent_cpu_pct": pct(web),
+                  "gpu_cpu_pct": [pct(p) for p in gpu], "sec": round(dt, 1), "size": [W, H]}))

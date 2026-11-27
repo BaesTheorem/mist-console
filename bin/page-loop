@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Render an HTML page whose animation follows one clock to stills or a looping GIF.
+
+    bin/page-loop still PAGE.html OUT.png T [T ...]      one PNG for each time: OUT-<t>.png
+    bin/page-loop gif   PAGE.html OUT.gif [--fps 20] [--w 1120] [--h 728] [--scale 1]
+
+The page must expose a global object (default name STAGE) with three members:
+ready (true when the page can draw), LOOP (seconds in one loop) and seek(t),
+which draws the frame for time t. Each frame is drawn for an exact time, so
+the GIF closes its loop and a render gives the same file each time. The design
+mockups in design/handoff/2026-11-26 are such pages.
+
+Headless Chromium through Playwright (system python3): no window opens.
+"""
+import argparse
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+from playwright.sync_api import sync_playwright
+
+ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ap.add_argument("mode", choices=["still", "gif"])
+ap.add_argument("page")
+ap.add_argument("out")
+ap.add_argument("times", nargs="*", type=float)
+ap.add_argument("--fps", type=int, default=20)
+ap.add_argument("--w", type=int, default=1120)
+ap.add_argument("--h", type=int, default=728)
+ap.add_argument("--scale", type=float, default=1.0)
+ap.add_argument("--colors", type=int, default=256)
+ap.add_argument("--api", default="STAGE", help="name of the page's clock object")
+a = ap.parse_args()
+
+url = a.page if "://" in a.page else pathlib.Path(a.page).resolve().as_uri()
+with sync_playwright() as p:
+    b = p.chromium.launch()
+    pg = b.new_page(viewport={"width": a.w, "height": a.h}, device_scale_factor=a.scale)
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+    pg.goto(url)
+    try:
+        pg.wait_for_function(f"typeof {a.api} !== 'undefined' && {a.api}.ready === true", timeout=20000)
+    except Exception:
+        print("PAGE ERRORS:", *errs[:8], sep="\n  ", file=sys.stderr)
+        raise
+    loop = pg.evaluate(f"{a.api}.LOOP")
+    if a.mode == "still":
+        for t in a.times:
+            pg.evaluate(f"t => {a.api}.seek(t)", t)
+            out = a.out.replace(".png", f"-{t:05.2f}.png")
+            pg.screenshot(path=out)
+            print("wrote", out)
+    else:
+        n = round(loop * a.fps)
+        with tempfile.TemporaryDirectory() as d:
+            for i in range(n):
+                pg.evaluate(f"t => {a.api}.seek(t)", i / a.fps)
+                pg.screenshot(path=f"{d}/f{i:04d}.png")
+                if i % 8 == 0:
+                    print(f"{100 * i // n}%  frame {i}/{n}", flush=True)   # mist-progress reads the percentage
+            vf = (f"split[a][b];[a]palettegen=max_colors={a.colors}:stats_mode=full[p];"
+                  "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle")
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(a.fps), "-i", f"{d}/f%04d.png",
+                            "-vf", vf, "-loop", "0", a.out], check=True)
+        print("wrote", a.out, f"{pathlib.Path(a.out).stat().st_size / 1e6:.1f} MB")
+    b.close()
+    if errs:
+        print("PAGE ERRORS:", *errs[:8], sep="\n  ", file=sys.stderr)
