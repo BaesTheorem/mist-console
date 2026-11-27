@@ -1,0 +1,34 @@
+/* Mockup-only rules. The Console's own sheets are inlined before this one. */
+
+/* One clock drives every frame (stage.js), so nothing may animate on its own. */
+*, *::before, *::after { animation: none !important; transition: none !important; }
+
+/* caption strip under the window */
+body { height: calc(100vh - 28px); }
+#mockCaption {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 28px; z-index: 200;
+  display: flex; align-items: center; gap: 14px; padding: 0 14px;
+  background: #000; border-top: 1px solid var(--line);
+  font: 600 10px/1 var(--mono); letter-spacing: 1.6px; text-transform: uppercase;
+  color: var(--md-sys-color-outline);
+}
+#mockCaption .mc-dir { color: #5AB8FF; }
+#mockCaption .mc-phase { color: var(--text); min-width: 150px; }
+#mockCaption .mc-note { margin-left: auto; font-weight: 400; letter-spacing: .8px; text-transform: none; }
+
+/* the crystal, drawn on canvases in place of the animated WebP clips */
+canvas.crystal-hdr { width: 36px; height: 36px; display: block; margin: -6px 0; }
+#wallCanvas { height: 70%; aspect-ratio: 1; width: auto; opacity: .22; display: block; }
+.tab .dot.live canvas { width: 26px; height: 26px; margin: -5px; display: block; }
+.spinner .sv-glyph canvas { width: 28px; height: 28px; display: block; margin: -7px -4px; }
+#usage { display: none; }
+
+/* streamed words */
+.w.off, .blk.off { display: none; }
+.cursor.hide { visibility: hidden; }
+.msg.new.gone { display: none; }
+
+/* layers */
+.alive-cv { position: absolute; pointer-events: none; }
+/* a canvas is a replaced element: inset does not stretch it, so each one states its size */
+#aliveTop { position: fixed; left: 0; top: 0; width: 100vw; height: calc(100vh - 28px); z-index: 60; pointer-events: none; }
