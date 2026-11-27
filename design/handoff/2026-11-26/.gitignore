@@ -1,0 +1,6 @@
+# Build outputs. BRIEF.md has the commands that make them again.
+*.gif
+/Conduit.html
+/Field.html
+/Signal.html
+frames/
