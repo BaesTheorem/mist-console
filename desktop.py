@@ -800,6 +800,76 @@ def _grant_microphone():
         print("mic permission hook skipped:", e, flush=True)
 
 
+# ---- foreign links leave the window ----------------------------------------------
+def _open_in_browser(url):
+    try:
+        subprocess.Popen(["/usr/bin/open", url])
+    except Exception as e:
+        print("open in browser failed:", e, flush=True)
+
+
+def _frame_facts(frame):
+    """(is main frame, URL) of a WKFrameInfo, or (None, "") when there is none."""
+    try:
+        if frame is None:
+            return None, ""
+        return bool(frame.isMainFrame()), str(frame.request().URL().absoluteString() or "")
+    except Exception:
+        return None, ""
+
+
+def _route_foreign_links():
+    """Send every link to another site to the default browser, from any frame.
+    app.js already does this for a link in the transcript (openExternal). A
+    click inside a PDF embed never reaches that handler: the PDF viewer does
+    the navigation natively, and the frame, or the whole window, loaded the web
+    page. So the rule sits in the navigation delegate, where every frame's
+    navigation passes. navpolicy.py holds the decision. pywebview's own method
+    still runs for everything that stays (downloads, the Delete-key guard).
+    The new-window method is replaced too: pywebview drops a window.open() to
+    another site, and opens only a clicked target=_blank link."""
+    try:
+        import objc
+        from webview.platforms.cocoa import BrowserView
+        import navpolicy
+        delegate = BrowserView.BrowserDelegate
+        nav_sel = b"webView:decidePolicyForNavigationAction:decisionHandler:"
+        win_sel = b"webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"
+        original = delegate.webView_decidePolicyForNavigationAction_decisionHandler_.callable
+
+        def decide(self, wv, action, handler):
+            try:
+                url = str(action.request().URL().absoluteString() or "")
+                target_main, _ = _frame_facts(action.targetFrame())
+                source_main, source_url = _frame_facts(action.sourceFrame())
+                if navpolicy.opens_externally(url, PORT, int(action.navigationType()),
+                                              target_main, source_main, source_url):
+                    print(f"link: to browser {url[:200]}", flush=True)
+                    _open_in_browser(url)
+                    handler(0)      # WKNavigationActionPolicyCancel
+                    return
+            except Exception as e:
+                print("link policy error:", e, flush=True)
+            original(self, wv, action, handler)
+
+        def new_window(self, wv, config, action, features):
+            try:
+                url = str(action.request().URL().absoluteString() or "")
+                if navpolicy.is_web_url(url):
+                    print(f"link: new window to browser {url[:200]}", flush=True)
+                    _open_in_browser(url)
+            except Exception as e:
+                print("new-window policy error:", e, flush=True)
+            return None
+
+        objc.classAddMethods(delegate, [
+            objc.selector(decide, selector=nav_sel, signature=b"v@:@@@?"),
+            objc.selector(new_window, selector=win_sel, signature=b"@@:@@@@"),
+        ])
+    except Exception as e:
+        print("foreign-link hook skipped:", e, flush=True)
+
+
 def _install_edit_menu():
     """Build a standard Edit menu wired to the first-responder selectors, so the
     focused web view receives cut/copy/paste/select-all/undo. Runs on main thread."""
@@ -1080,6 +1150,7 @@ def main():
     # leaves the right-click menu with nothing to copy.
     _enable_video_fullscreen()
     _grant_microphone()
+    _route_foreign_links()
     _main_window = webview.create_window(
         "MIST Console", f"http://127.0.0.1:{PORT}",
         js_api=Api(), width=1120, height=800, min_size=(720, 520),

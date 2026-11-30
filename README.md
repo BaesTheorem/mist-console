@@ -669,6 +669,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | 3D models | drag orbits, wheel zooms, double-click resets, tools on hover | a sideways drag orbits, a vertical drag scrolls the chat (`touch-action: pan-y`), pinch zooms, double-tap resets, tools always shown at 44px (`@media (hover: none)`) |
 | PDFs | inline viewer in the bubble, 520px tall, attachment card under it; drawer tile opens a full-size preview | same viewer at 60vh; scrolling inside the frame scrolls the PDF, outside it scrolls the chat |
 | Save a file | copies into the Mac's `~/Downloads` | the shell downloads it over the pairing token and opens the share sheet (`ArtifactSaver.swift`, `shellSave` in app.js) |
+| Links to other sites | open in the default browser from every frame: the transcript, a PDF embed, an HTML preview (`navpolicy.py`, applied in the navigation delegate by `_route_foreign_links` in desktop.py; `link:` lines in desktop.log) | the shell sends a clicked link to Safari (`ConsoleWebView.swift`); a link inside a PDF frame is not yet checked on the phone |
 | HTML preview | sandboxed frame, plus "Open in browser" | sandboxed frame only (Safari has no cookie) |
 | Bluetooth from chat tools | the Mac's radio, granted to the Console | same: a phone chat's tools run on the Mac, so they reach devices near the Mac, not the phone |
 | Conversation mode | column beside the chat | gap: the pane is hidden on phones |
