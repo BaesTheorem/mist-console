@@ -6,7 +6,8 @@
   <key>ProgramArguments</key>
   <array>
     <string>/Users/alexhedtke/.local/bin/mist-launch</string>
-    <string>/Users/alexhedtke/.local/bin/uv</string><string>run</string><string>--script</string><string>/Users/alexhedtke/Documents/mist-console/mist-hotkey-agent.py</string>
+    <string>/bin/bash</string><string>/Users/alexhedtke/Documents/Exobrain harness/bin/run-script-venv</string>
+    <string>/Users/alexhedtke/Documents/mist-console/mist-hotkey-agent.py</string><string>3.14</string>
   </array>
   <key>WorkingDirectory</key><string>/Users/alexhedtke/Documents/mist-console</string>
   <key>EnvironmentVariables</key>

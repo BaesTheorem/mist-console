@@ -22,3 +22,6 @@ static/anims/meta.json
 # Claude Mods: the engine lays the API types beside each mod on load; generated, not content
 mods/*/.claude-plugin/types/
 models/
+
+# Stable venv for the launchd daemon (built by run-script-venv)
+.venv/
