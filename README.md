@@ -122,7 +122,15 @@ Switch a chat to **default / acceptEdits / plan** via the perm badge and the Con
 
 ### Live switching
 
-The **model** badge switches a running chat over the control channel (`set_model`, what the TUI's `/model` sends): no restart, no cold MCP boot, prompt cache kept. **Permission mode** switches live between default / acceptEdits / plan (`set_permission_mode`); any switch into or out of bypass still restarts the backend on the next message, because the CLI refuses to enter bypass on a process that was not started with `--dangerously-skip-permissions`. **Thinking depth** (`--effort`) has no control request, so it still applies on the next message. The notice under the badge says which happened.
+The **model** badge switches a running chat over the control channel (`set_model`, what the TUI's `/model` sends): no restart, no cold MCP boot, prompt cache kept. **Permission mode** switches live between default / acceptEdits / plan (`set_permission_mode`); any switch into or out of bypass still restarts the backend, because the CLI refuses to enter bypass on a process that was not started with `--dangerously-skip-permissions`. **Thinking depth** (`--effort`) has no control request, so it still applies on the next message. The notice under the badge says which happened.
+
+A mode pick also keeps the chat moving (`ClaudeSession.pick_permission`, behind `POST /sessions/<id>/permission`). The badge card, the phone sheet and the `mist-ask-mode` banner buttons all call that route.
+
+- A switch through bypass in the middle of a turn stops the backend. The server starts it again and sends `MODE_CONTINUE_PROMPT`, so the turn continues in the new mode. Before 2026-12-05 the turn stopped there: a pick in the badge card, made while a card for the `mist-ask-mode` call waited, left the chat with no activity for 7 minutes.
+- `mist-ask-mode` calls `POST /sessions/<id>/mode-ask` when it asks for a mode. While that ask is open, a pick from any surface sends `MODE_GO_PROMPT` ("Permission mode set to <mode>. Go ahead."), so a missed banner does not stall the chat. A message from Alex withdraws the ask. The ask is saved in `sessions.json` and is still open after a restart. A banner button posts `{"mode": ..., "go": true}`, which asks for the same message and does not need the saved ask.
+- In default mode the `mist-ask-mode` call waits behind a permission card of its own. A pick that needs no restart answers that card with `MODE_CARD_ANSWER`: the call does not run and the turn continues.
+
+The message shows in the chat as a control chip (`kind: "mode"`), like pause and resume. Cards that lost their process, or that the pick answered, get a `perm_resolved` event, and the page removes their buttons. Tests: `tests/test_mode_pick.py`. The same cases ran against real backends on a second server (port 5099, temp data) on 2026-12-05.
 
 ### MCP panel
 
@@ -663,6 +671,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Text size | `textSize`, saved to the server so a wiped store keeps it | `textSizePhone`, local to the phone, default 100%; the Mac's size never reaches the phone; a window that crosses 760px switches lanes live |
 | Artifacts drawer | top-bar button | chat-details sheet, **Artifacts**, or swipe from the right edge |
 | Permission cards (Allow, Deny, Chat about this) and their **Why MIST asks** line | inline, plus a banner with the same buttons and the short reason in its subtitle | inline; the reason wraps (long paths break anywhere) and the button row wraps to a second line on a narrow screen |
+| A mode pick that keeps the chat moving (a pick in the middle of a turn continues the turn; a pick answers an open `mist-ask-mode` ask) | badge card, and the banner buttons | chat-details sheet, permissions row: the same route, and the same chip in the chat |
 | Image attachments | paste or drop one or more images; each paste adds to the row of thumbnails above the composer, each thumbnail has its own remove button, up to 20 per message | the + picker takes several photos in one pick and adds them to the same row |
 | Inline images, audio, video, recipe cards, task checkboxes, progress bars, per-turn time stamps | inline | inline, same markup |
 | Recipe card table view (Cooking for Engineers) | toggle in the card header | same toggle; the header wraps to a second line, and the table scrolls sideways with the ingredient column pinned (`position: sticky`) |
@@ -692,6 +701,12 @@ Claude Code deletes a session transcript (`~/.claude/projects/<slug>/<id>.jsonl`
 Replay (`replay.py`). Before a spawn, `ClaudeSession._transcript_gone()` looks for the CLI file in all project folders. If it is gone, the backend starts a new session and the next send carries the earlier conversation as one text block in front of the message: Alex's messages and MIST's replies, a one-line marker for each tool call, no tool output or thinking. Above 160k characters, the first message and the newest turns stay. A notice in the chat says that the context came from the Console log. If the CLI reports a missing session after this check (a race with its own sweep), `_watch` reseeds and sends the message again. The replay is in the new CLI transcript, so all subsequent `--resume` starts keep it.
 
 Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-minute intervals the server moves the mtime of each file of the chat's CLI session (the transcript, its sidecars, the `<id>/` folder) forward by the time since the last tick. A file written since then keeps its actual time. After an unpin the countdown continues from where it stopped. The server keeps the clocks in `data/retention.json`.
+
+## Tests
+
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (174 tests, approximately 12 s).
+
+`tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
 
 ## Dependencies
 
