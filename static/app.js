@@ -2588,6 +2588,24 @@ class Session {
       },
     };
   }
+  // Cards whose request got its answer somewhere else (a mode pick that
+  // restarted the backend, or that answered the mist-ask-mode card): keep the
+  // card as a record, drop its buttons.
+  settlePermCards(ids) {
+    if (!this.permCards) return;
+    (ids || []).forEach((id) => {
+      const card = this.permCards.get(id);
+      if (!card) return;
+      if (!card._answered) {
+        card._answered = true;
+        card.classList.add("answered", "stale");
+        const row = card.querySelector(".perm-actions");
+        if (row) row.remove();
+      }
+      this.permCards.delete(id);
+    });
+    crystalRefresh();
+  }
   clearPermCards() {
     if (!this.permCards) return;
     this.permCards.forEach((card) => {
@@ -3409,6 +3427,9 @@ class Session {
       case "stderr":
         if (/error|fatal|exception/i.test(o.text)) this.notice("stderr: " + o.text, true);
         break;
+      case "perm_resolved":
+        this.settlePermCards(o.request_ids);
+        break;
       case "process_exit":
         this.setStatus("error", "exited");
         this.clearPermCards();
@@ -3932,7 +3953,10 @@ async function selectPerm(p) {
     });
     const j = await r.json();
     // Live between the asking modes; any switch through bypass restarts the
-    // backend on the next message (bridge.set_permission explains why).
+    // backend (bridge.set_permission explains why). `resumed` means the server
+    // also told MIST to carry on (a turn was running, or MIST had asked for a
+    // mode), and the chip in the chat says so: no notice on top of it.
+    if (j.resumed) return;
     s.notice("Permission mode set to " + p.id + (j.live ? "." : ". Applies to your next message."));
   } catch (_) { s.notice("Permission mode set to " + p.id + ". Applies to your next message."); }
 }

@@ -184,6 +184,17 @@ PAUSE_PROMPT = ("[Console: pause requested] Finish only the tool call already in
 PAUSE_DISPLAY = "⏸ Pause"
 RESUME_PROMPT = "[Console: resume] Pick up from your last checkpoint and carry on with the next step."
 RESUME_DISPLAY = "▶ Resume"
+# A permission-mode pick that has to move the chat on (pick_permission). The
+# first text is what the mist-ask-mode banner buttons always sent, word for word.
+MODE_GO_PROMPT = "Permission mode set to {mode}. Go ahead."
+MODE_CONTINUE_PROMPT = ("[Console: permission mode] Alex set the permission mode to {mode}. "
+                        "The switch restarted the backend, so the step in progress did not "
+                        "finish. Continue from that step. If you were about to ask which "
+                        "permission mode to use, this pick is the answer: do not ask.")
+MODE_CARD_ANSWER = ("This call did not run, and it does not have to: Alex picked the "
+                    "permission mode in the Console, and it is now {mode}. Do not ask for "
+                    "the mode again. Go ahead with the work.")
+MODE_ASK_TOOL = "mist-ask-mode"   # the script that asks Alex for a mode after a plan
 HISTORY_CAP = 8000   # max events kept in memory for replay (jsonl keeps all)
 
 # Where the Console answers, and where its own CLI tools live. Both are handed to
@@ -825,6 +836,10 @@ class ClaudeSession:
         self._turn_started = 0.0     # time the open turn was sent (0 = no turn)
         self._last_task_event = 0.0  # time of the newest task_* event (reaper grace)
         self._pending_perms = {}     # can_use_tool request_id -> {input, suggestions}
+        # Time mist-ask-mode asked Alex which mode to work in, or None. While it
+        # is set, a mode pick from any surface answers the ask (pick_permission).
+        # Persisted in sessions.json so a Console restart does not drop the ask.
+        self.mode_ask = None
         self._init_sent = False      # control-protocol initialize handshake sent?
         self._progress = {}          # progress bar id -> {last: ts, done: bool}
         self._pending_ctl = {}       # control request_id -> {"ev": Event, "resp": dict}
@@ -1405,6 +1420,78 @@ class ClaudeSession:
         self._resume_tried = False
         self.stop()
         return False
+
+    def await_mode_pick(self):
+        """mist-ask-mode asked Alex for a mode, and the chat now waits on him.
+        His next pick answers the ask (pick_permission); a message from him
+        in its place withdraws it (send)."""
+        self.mode_ask = time.time()
+
+    def pick_permission(self, mode, go=False):
+        """A mode picked by Alex: the badge card, the phone sheet, or a
+        mist-ask-mode banner button. Sets the mode like set_permission and
+        then keeps the chat moving, which set_permission alone does not:
+
+        - A switch through bypass stops the backend. Mid-turn that killed the
+          turn, and nothing started it again (2026-12-05: a pick in the badge
+          card while a card for the mist-ask-mode call waited left the chat
+          dead for 7 minutes). Now the turn gets MODE_CONTINUE_PROMPT.
+        - Only the banner buttons sent the message that answers a mode ask, so
+          a pick in the badge card answered nothing. Now any pick while
+          `mode_ask` is set sends MODE_GO_PROMPT. `go` is the banner button's
+          own request for that message, which does not depend on the marker.
+        - A live switch (no restart) while the card for the mist-ask-mode call
+          itself waits answers that card: the pick is what it was going to ask.
+
+        Returns (live, resumed): `live` as set_permission, `resumed` when the
+        model was told to carry on."""
+        busy = self._turn_active
+        asked = bool(go) or self.mode_ask is not None
+        self.mode_ask = None
+        old_proc = self.proc if self.alive else None
+        changed = bool(mode) and mode != self.permission_mode
+        open_cards = list(self._pending_perms)
+        live = self.set_permission(mode)
+        restarted = changed and old_proc is not None and not live
+        if restarted:
+            # Every open card belonged to the stopped process. Wait for that
+            # process to finish its transcript before a new one resumes from it.
+            self._pending_perms.clear()
+            self._settle_cards(open_cards)
+            try:
+                old_proc.wait(timeout=5)
+            except Exception:   # noqa: BLE001 -- a slow exit must not block the pick
+                pass
+        name = self._MODE_NAMES.get(mode, mode)
+        if busy and restarted:
+            text, shown = MODE_CONTINUE_PROMPT, f"Permission mode: {name} · continue"
+        elif busy and self._answer_mode_ask_cards(mode):
+            return live, True   # the turn goes on from the answered card
+        elif asked:
+            text, shown = MODE_GO_PROMPT, f"Permission mode: {name} · go ahead"
+        else:
+            return live, False
+        return live, bool(self.send(text.format(mode=mode), kind="mode", display=shown))
+
+    def _answer_mode_ask_cards(self, mode):
+        """Answer every open card for the mist-ask-mode call with the pick.
+        In default mode that call needs approval, so the ask for a mode waits
+        behind a card of its own; the pick makes the call pointless."""
+        done = []
+        for rid, pend in list(self._pending_perms.items()):
+            cmd = str((pend.get("input") or {}).get("command") or "")
+            if pend.get("tool_name") != "Bash" or MODE_ASK_TOOL not in cmd:
+                continue
+            if self.respond_permission(rid, "chat", message=MODE_CARD_ANSWER.format(mode=mode)):
+                done.append(rid)
+        self._settle_cards(done)
+        return len(done)
+
+    def _settle_cards(self, request_ids):
+        """Tell the page that these cards got their answer somewhere else, so
+        it stops offering buttons for them (live and on replay)."""
+        if request_ids:
+            self._broadcast({"type": "perm_resolved", "request_ids": list(request_ids)})
 
     def set_cwd(self, cwd):
         """Switch the working directory (repo MIST runs in). Goes dormant and
@@ -2320,6 +2407,8 @@ class ClaudeSession:
             self._turn_started = time.time()
             self.paused = False        # any message after a pause is a resume
             self._pause_pending = kind == "pause"
+            if not kind:
+                self.mode_ask = None   # he answered in words; a later pick is only a pick
         self._notify_activity()   # the rail's busy flag (a phone with this stream closed reopens it)
         ev = {"type": "user_text", "text": display}   # for live + replay
         if kind:

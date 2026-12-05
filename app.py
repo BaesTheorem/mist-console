@@ -365,6 +365,7 @@ def _save_meta_now():
                          "pin_order": s.pin_order,
                          "last_activity": s.last_activity, "model": s.model,
                          "permission_mode": s.permission_mode,
+                         "mode_ask": s.mode_ask,
                          "effort": s.effort,
                          "claude_session_id": s.claude_session_id,
                          "import_path": s.import_path, "cwd": s.cwd,
@@ -487,6 +488,9 @@ def _load_meta():
             _sessions[sid].archived_at = m.get("archived_at")
         else:
             _sessions[sid].condensed = bool(m.get("archived"))
+        # An open mode ask outlives a restart (see ClaudeSession.pick_permission).
+        ask = m.get("mode_ask")
+        _sessions[sid].mode_ask = ask if isinstance(ask, (int, float)) else None
         _order.append(sid)
         try:
             n = int(sid.lstrip("s"))
@@ -1592,12 +1596,29 @@ def set_permission(sid):
     s = _sessions.get(sid)
     if not s:
         return jsonify({"ok": False}), 404
-    mode = (request.get_json(silent=True) or {}).get("mode", "")
+    body = request.get_json(silent=True) or {}
+    mode = body.get("mode", "")
     if mode not in _VALID_PERMS:
         return jsonify({"ok": False, "error": "bad mode"}), 400
-    live = s.set_permission(mode)
+    # A pick is by Alex (badge card, phone sheet, banner button), so it also
+    # keeps the chat moving: see ClaudeSession.pick_permission. `go` is the
+    # banner button's request to tell the model to start, whatever the state.
+    live, resumed = s.pick_permission(mode, go=bool(body.get("go")))
     _save_meta()
-    return jsonify({"ok": True, "mode": mode, "live": bool(live)})
+    return jsonify({"ok": True, "mode": mode, "live": bool(live), "resumed": bool(resumed)})
+
+
+@app.route("/sessions/<sid>/mode-ask", methods=["POST"])
+def mode_ask(sid):
+    """mist-ask-mode calls this when it asks Alex which permission mode to work
+    in. The chat then waits on him, and his next pick answers the ask from any
+    surface (the banner, the badge card, the phone sheet)."""
+    s = _sessions.get(sid)
+    if not s:
+        return jsonify({"ok": False}), 404
+    s.await_mode_pick()
+    _save_meta()
+    return jsonify({"ok": True})
 
 
 @app.route("/sessions/<sid>/compact", methods=["POST"])
