@@ -8,8 +8,10 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_dir = tempfile.mkdtemp(prefix="mist-archive-test-")
-os.environ["MIST_CONSOLE_DATA_DIR"] = _dir
+# The folder conftest.py set, when there is one: bridge reads the variable one
+# time for each process, so in a run of the whole suite a folder made here
+# would not be the one app loads the seed rows from.
+_dir = os.environ.setdefault("MIST_CONSOLE_DATA_DIR", tempfile.mkdtemp(prefix="mist-archive-test-"))
 with open(os.path.join(_dir, "sessions.json"), "w") as f:
     json.dump([
         {"id": "s1", "title": "old row", "archived": True, "claude_session_id": "c1"},
