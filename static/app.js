@@ -2261,7 +2261,16 @@ class Session {
     let text = "context compacted";
     if (m.trigger) text += " · " + esc(String(m.trigger));
     if (m.pre_tokens != null) text += " · " + fmt(m.pre_tokens) + " → " + fmt(m.post_tokens) + " tokens";
-    this.logEl.appendChild(el("div", "compact-divider", text));
+    // Mid-turn (auto-compaction in a long turn) the divider goes inside the
+    // turn's own body, like a permission card, so later steps land BELOW it.
+    // On the log it sat after the turn wrap, and every later step went above
+    // it: a long turn ended with a stack of dividers at the bottom.
+    const d = el("div", "compact-divider", text);
+    if (this.current && this.current.body) this.current.body.appendChild(d);
+    else {
+      this.logEl.appendChild(d);
+      if (this.spinnerEl) this.logEl.appendChild(this.spinnerEl);   // spinner stays last
+    }
     this.scroll();
   }
   /* ---- MCP elicitation: a server asking the user for input ---- */
