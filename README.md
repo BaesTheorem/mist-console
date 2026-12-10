@@ -133,6 +133,8 @@ The **model** badge switches a running chat over the control channel (`set_model
 
 Tests: `tests/test_switch_mid_turn.py`. On 2026-12-10 the same cases passed against a live CLI in a temp data folder: a switch of depth and of model during a tool call, then a held restart. The bridge from before the change did not pass. Its backend exited with 143 and the turn got no result.
 
+`bin/switch-probe` repeats both measurements after a CLI update. `bin/switch-probe wire` uses no API quota: a fake Messages endpoint on localhost records the model and effort of each request. `bin/switch-probe live` runs the bridge on the real CLI with a small model in a temp data folder, and exits 0 when each check passes.
+
 A mode pick also keeps the chat moving (`ClaudeSession.pick_permission`, behind `POST /sessions/<id>/permission`). The badge card, the phone sheet and the `mist-ask-mode` banner buttons all call that route.
 
 - A switch through bypass in the middle of a turn stops the backend. The server starts it again and sends `MODE_CONTINUE_PROMPT`, so the turn continues in the new mode. Before 2026-12-05 the turn stopped there: a pick in the badge card, made while a card for the `mist-ask-mode` call waited, left the chat with no activity for 7 minutes.

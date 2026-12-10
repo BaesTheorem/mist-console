@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Check what a model or thinking-depth switch does on the real Claude CLI.
+
+    bin/switch-probe wire [model]   # default model: fable
+    bin/switch-probe live
+
+`wire` uses no API quota. A fake Messages endpoint on localhost answers the CLI
+(one tool call, then text) and records `model` and `output_config.effort` of
+each request. The CLI gets a dummy key, so no credential leaves it, and the
+probe records no header value except `anthropic-beta`. It shows when a switch
+of thinking depth reaches the API: claude 2.1.341 holds one level for a full
+turn, so a switch during a tool call shows on the next turn.
+
+`live` runs the Console's own bridge (bridge.ClaudeSession) on the real CLI
+with a small model, in a temp data folder and a temp working folder. It
+switches depth and model during a tool call, asks for a backend restart in the
+same turn, and checks that the turn ends normally, that the restart waits for
+the next message, and that the new backend has the new depth. It uses
+approximately four small model calls. Exit 0 when every check passes.
+
+Run it after a CLI update, or after a change to set_effort, set_model or
+_restart_or_defer in bridge.py. Each run removes the CLI session files that it
+made.
+"""
+import json
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CLAUDE = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+PREFIX = "switch-probe-"
+TOOL_PROMPT = ("Run the shell command `sleep 12; echo done` with the Bash tool. "
+               "Then reply with the single word OK.")
+
+
+def scratch_cwd():
+    return os.path.realpath(tempfile.mkdtemp(prefix=PREFIX))
+
+
+def remove_scratch(cwd):
+    """Remove the temp working folder and the CLI's project folder for it."""
+    slug = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    project = os.path.join(os.path.expanduser("~/.claude/projects"), slug)
+    for path in (cwd, project):
+        if PREFIX in os.path.basename(path) and os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+
+
+# ---- wire: a fake Messages endpoint -----------------------------------------
+
+REQUESTS = []
+
+
+def _sse(model, block, stop):
+    ev = [{"type": "message_start", "message": {
+        "id": f"msg_probe{len(REQUESTS)}", "type": "message", "role": "assistant", "model": model,
+        "content": [], "stop_reason": None, "stop_sequence": None,
+        "usage": {"input_tokens": 10, "output_tokens": 1}}}]
+    if block["type"] == "tool_use":
+        ev += [{"type": "content_block_start", "index": 0,
+                "content_block": {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}},
+               {"type": "content_block_delta", "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}}]
+    else:
+        ev += [{"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+               {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": block["text"]}}]
+    ev += [{"type": "content_block_stop", "index": 0},
+           {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+            "usage": {"output_tokens": 5}},
+           {"type": "message_stop"}]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in ev).encode()
+
+
+class FakeMessages(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    main_calls = 0
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, code, body, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(body)))
+        self.send_header("request-id", "req_probe")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self._send(404, b'{"type":"error","error":{"type":"not_found_error","message":"probe"}}')
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+        try:
+            req = json.loads(raw)
+        except ValueError:
+            req = None
+        if not (self.path.split("?")[0].endswith("/v1/messages") and isinstance(req, dict)):
+            self.do_GET()
+            return
+        model = req.get("model") or "claude"
+        tools = [t.get("name") for t in (req.get("tools") or [])]
+        main = bool(req.get("stream")) and "Bash" in tools     # the conversation, not a side query
+        rec = {"t": time.time(), "main": main, "model": model,
+               "effort": (req.get("output_config") or {}).get("effort"),
+               "thinking": req.get("thinking"), "messages": len(req.get("messages") or []),
+               "beta": self.headers.get("anthropic-beta")}
+        REQUESTS.append(rec)
+        if not main:
+            if req.get("stream"):
+                self._send(200, _sse(model, {"type": "text", "text": "ok"}, "end_turn"), "text/event-stream")
+            else:
+                self._send(200, json.dumps({
+                    "id": "msg_side", "type": "message", "role": "assistant", "model": model,
+                    "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                    "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}).encode())
+            return
+        FakeMessages.main_calls += 1
+        rec["n"] = FakeMessages.main_calls
+        if rec["n"] == 1:
+            block = {"type": "tool_use", "id": "toolu_probe1", "name": "Bash",
+                     "input": {"command": "sleep 5; echo done", "description": "Wait five seconds"}}
+            self._send(200, _sse(model, block, "tool_use"), "text/event-stream")
+        else:
+            self._send(200, _sse(model, {"type": "text", "text": "OK"}, "end_turn"), "text/event-stream")
+
+
+class Cli:
+    """A bare stream-json CLI process and its control channel."""
+
+    def __init__(self, args, cwd, env):
+        cmd = [CLAUDE, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+               "--verbose", "--dangerously-skip-permissions", "--permission-prompt-tool", "stdio",
+               "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', *args]
+        self.proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     text=True, bufsize=1)
+        self.events = queue.Queue()
+        self.log = []
+        self.calls = 0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            self.log.append(obj)
+            self.events.put(obj)
+
+    def _write(self, obj):
+        self.proc.stdin.write(json.dumps(obj) + "\n")
+        self.proc.stdin.flush()
+
+    def call(self, subtype, payload=None, timeout=20):
+        self.calls += 1
+        rid = f"probe-{self.calls}"
+        self._write({"type": "control_request", "request_id": rid,
+                     "request": dict(payload or {}, subtype=subtype)})
+        end, held = time.time() + timeout, []
+        try:
+            while time.time() < end:
+                try:
+                    obj = self.events.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                resp = obj.get("response") or {}
+                if obj.get("type") == "control_response" and resp.get("request_id") == rid:
+                    return resp.get("subtype") == "success", resp.get("response")
+                held.append(obj)
+            return False, "timed out"
+        finally:
+            for obj in held:
+                self.events.put(obj)
+
+    def effort(self):
+        ok, resp = self.call("get_settings")
+        return (resp.get("applied") or {}).get("effort") if ok and isinstance(resp, dict) else None
+
+    def user(self, text):
+        self._write({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+
+    def wait_for(self, pred, timeout=90):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                obj = self.events.get(timeout=0.2)
+            except queue.Empty:
+                if self.proc.poll() is not None:
+                    return None
+                continue
+            if pred(obj):
+                return obj
+        return None
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+        except Exception:   # noqa: BLE001 -- a probe process that will not exit is killed
+            self.proc.kill()
+
+
+def _is_tool_use(obj):
+    blocks = (obj.get("message") or {}).get("content") or []
+    return obj.get("type") == "assistant" and any(b.get("type") == "tool_use" for b in blocks)
+
+
+def wire(model):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeMessages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    cwd = scratch_cwd()
+    env = dict(os.environ)
+    env["ANTHROPIC_BASE_URL"] = f"http://127.0.0.1:{server.server_address[1]}"
+    env["ANTHROPIC_API_KEY"] = "sk-ant-probe-dummy-not-a-key"
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    env.pop("MIST_CONSOLE_SESSION", None)
+    cli = Cli(["--model", model, "--effort", "low"], cwd, env)
+    marks = []
+
+    def is_result(obj):
+        return obj.get("type") == "result"
+
+    try:
+        cli.call("initialize", {"hooks": None})
+        marks.append((time.time(), f"spawn with --effort low; the CLI reports {cli.effort()}"))
+        cli.user("Run the wait command, then say OK.")
+        if not cli.wait_for(_is_tool_use, 60):
+            print("the CLI made no tool call; is the fake endpoint in use?")
+            return 1
+        time.sleep(1.0)
+        ok, _ = cli.call("apply_flag_settings", {"settings": {"effortLevel": "high"}})
+        marks.append((time.time(), f"DURING THE TOOL CALL: effortLevel high (ok={ok}); the CLI reports {cli.effort()}"))
+        cli.wait_for(is_result, 60)
+        cli.user("Say OK again.")
+        cli.wait_for(is_result, 60)
+        ok, _ = cli.call("apply_flag_settings", {"settings": {"effortLevel": "max"}})
+        marks.append((time.time(), f"between turns: effortLevel max (ok={ok}); the CLI reports {cli.effort()}"))
+        cli.user("Say OK a third time.")
+        cli.wait_for(is_result, 60)
+        ok, _ = cli.call("apply_flag_settings", {"settings": {"effortLevel": None}})
+        marks.append((time.time(), f"between turns: effortLevel null (ok={ok}); the CLI reports {cli.effort()}"))
+        cli.user("Say OK a fourth time.")
+        cli.wait_for(is_result, 60)
+        init = next((o for o in cli.log if o.get("type") == "system" and o.get("subtype") == "init"), {})
+        version = init.get("claude_code_version")
+    finally:
+        cli.close()
+        server.shutdown()
+        remove_scratch(cwd)
+    main = [r for r in REQUESTS if r["main"]]
+    rows = sorted([(r["t"], f"request {r['n']}: model={r['model']} effort={r['effort']} "
+                             f"messages={r['messages']}") for r in main] + marks)
+    t0 = rows[0][0] if rows else time.time()
+    print(f"claude {version}, per_turn_effort_active={init.get('per_turn_effort_active')}")
+    for t, text in rows:
+        print(f"  {t - t0:6.2f}s  {text}")
+    if main:
+        print("  anthropic-beta:", main[0]["beta"])
+    if len(main) < 5:
+        print(f"expected 5 conversation requests, saw {len(main)}")
+        return 1
+    efforts = [r["effort"] for r in main]
+    held = efforts[1] == efforts[0]
+    print("\nA switch during a turn:",
+          "the turn keeps its level, and the next turn has the new one." if held and efforts[2] == "high"
+          else f"NOT as recorded for 2.1.341 (efforts by request: {efforts}). Read bridge.set_effort again.")
+    return 0 if held and efforts[2:] == ["high", "max", efforts[4]] else 1
+
+
+# ---- live: the real bridge on the real CLI ----------------------------------
+
+def live():
+    data = tempfile.mkdtemp(prefix=PREFIX + "data-")
+    os.environ["MIST_CONSOLE_DATA_DIR"] = data
+    sys.path.insert(0, REPO)
+    import bridge   # after the variable: the module picks its data folder at import
+    if os.path.realpath(bridge.DATA_DIR) == os.path.realpath(os.path.join(REPO, "data")):
+        print("bridge points at the live data folder; stop")
+        return 3
+    cwd = scratch_cwd()
+    s = bridge.ClaudeSession(id="switch-probe", autostart=False, model="haiku", effort="low",
+                             permission_mode="bypassPermissions", cwd=cwd)
+    t0, fails = time.time(), []
+
+    def events(kind):
+        with s._hist_lock:   # noqa: SLF001 -- the probe reads the session's own event log
+            return [o for o in s.history if o.get("type") == kind]
+
+    def wait(pred, timeout):
+        end = time.time() + timeout
+        while time.time() < end and not pred():
+            time.sleep(0.2)
+        return pred()
+
+    def effort():
+        ok, resp = s.control_call("get_settings", timeout=10)
+        return (resp.get("applied") or {}).get("effort") if ok and isinstance(resp, dict) else None
+
+    def check(name, cond, detail=""):
+        print(f"  {time.time() - t0:5.1f}s {'PASS' if cond else 'FAIL'}  {name} {detail}")
+        if not cond:
+            fails.append(name)
+
+    try:
+        s.send(TOOL_PROMPT)
+        wait(lambda: any(_is_tool_use(o) for o in events("assistant")), 120)
+        time.sleep(1.5)
+        pid = s.proc.pid
+        check("a turn is running", s._turn_running())   # noqa: SLF001
+        out = s.set_effort("high")
+        check("depth switch during the tool call is live", out.get("live") and out.get("busy"), str(out))
+        check("the backend was not stopped", s.alive and s.proc.pid == pid and s.proc.poll() is None)
+        check("the CLI holds the new depth", effort() == "high")
+        check("model switch during the tool call is live", s.set_model("haiku") is True)
+        check("a restart during the turn waits", s.restart_backend() and s.restart_pending == "config"
+              and s.proc.poll() is None)
+        wait(lambda: bool(events("result")), 120)
+        result = (events("result") or [{}])[-1]
+        check("the turn ended with success", result.get("subtype") == "success" and not result.get("is_error"))
+        outputs = [str(b.get("content")) for o in events("user")
+                   for b in ((o.get("message") or {}).get("content") or [])
+                   if isinstance(b, dict) and b.get("type") == "tool_result"]
+        check("the tool call finished", any("done" in text for text in outputs))
+        check("the restart is still held after the turn", s.restart_pending == "config" and s.proc.pid == pid)
+        s.send("Reply with the single word OK.")
+        check("the next message started a new backend", s.alive and s.proc.pid != pid and s.restart_pending is None)
+        wait(lambda: len(events("result")) > 1, 180)
+        check("the second turn ended with success", len(events("result")) > 1
+              and events("result")[-1].get("subtype") == "success")
+        check("the new backend has the new depth", effort() == "high")
+        check("no process_exit event", not events("process_exit"))
+        pid = s.proc.pid
+        out = s.set_effort("max")
+        check("depth switch on an idle backend is live", out.get("live") and s.proc.pid == pid and effort() == "max")
+    finally:
+        s.stop()
+        time.sleep(1)
+        remove_scratch(cwd)
+        shutil.rmtree(data, ignore_errors=True)
+    print("\nRESULT:", "all checks passed" if not fails else f"FAILED: {fails}")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode == "wire":
+        sys.exit(wire(sys.argv[2] if len(sys.argv) > 2 else "fable"))
+    if mode == "live":
+        sys.exit(live())
+    print(__doc__)
+    sys.exit(2)
