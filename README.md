@@ -355,7 +355,7 @@ The page is `static/ops.html` (with `ops.css` and `ops.js`) in an iframe. The en
 - Runs: a duration chart and a table
 - Log: the tail of the log file
 - Plist: the raw text, with edit
-- Alerts: banners and Discord sends
+- Alerts: the last 60 banners and the last 60 Discord sends, with the count of all on record
 
 **What puts a job in Attention.**
 
@@ -374,7 +374,7 @@ The page is `static/ops.html` (with `ops.css` and `ops.js`) in an iframe. The en
 | warning | an expired watcher that is still installed |
 | warning | a job that is installed, not disabled and not loaded |
 
-Sleep does not make a job late. The count starts again at the last wake, at an action from this page, and at a write of the installed plist.
+Sleep does not make a job late. The count starts again at the last wake, at an action from this page, and at a write of the installed plist. The count stops at the last read of launchd's log, because a run after that read is not on record yet. The page reads the log before each check. A read-only instance does not, and its record can be 15 minutes old.
 
 **House rules (the Rules lane).** A job is in this lane when one of these conditions is true:
 
@@ -404,7 +404,7 @@ Sleep does not make a job late. The count starts again at the last wake, at an a
 - A banner from before 2026-12-10 has no job name, so most older banners count for no job.
 - "Opened" counts a click on a Mac banner from a job. A banner that was read and not clicked is not in that count, and a DM read on the phone is not in it.
 
-**Checks.** `tests/test_ops.py` has 28 tests, all against a fake launchd in a temporary home. On 2026-12-10 four throwaway jobs on the real launchd confirmed the page:
+**Checks.** `tests/test_ops.py` has 30 tests, all against a fake launchd in a temporary home. On 2026-12-10 four throwaway jobs on the real launchd confirmed the page:
 
 - A job that exits 3 showed serious.
 - A run that hangs showed good at 8 minutes and a warning at 15 minutes. Its limit was 11 minutes.
@@ -803,7 +803,7 @@ Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-min
 
 ## Tests
 
-`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (231 tests, approximately 7 s).
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (232 tests, approximately 7 s).
 
 `tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
 
