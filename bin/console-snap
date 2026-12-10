@@ -25,6 +25,13 @@ is 500 by default. Example, the operations dashboard at two widths:
 CONSOLE_SNAP_EVAL is a JS expression that runs at each width, after the
 layout settles. Its value prints as one line. Use it to measure a layout bug
 (a computed style, a bounding box) when the picture does not show the cause.
+
+The "overflowing" list names each element whose content is wider than its box.
+A child that turns with a CSS animation puts its parent in the list after a
+layout, because the box of a rotated square is wider than the square. The health
+ring of the operations dashboard does that after each refresh, and no ancestor
+of the ring scrolls (measured 2026-12-10 at 390 and 1440). Read the picture and
+the scroll width of the ancestors before you call such an entry a layout bug.
 """
 import os, sys, json, pathlib
 from Foundation import NSURL, NSURLRequest, NSRunLoop, NSDate, NSMakeRect, NSIntersectsRect
