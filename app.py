@@ -2825,7 +2825,6 @@ def check_set(sid):
     return jsonify({"ok": True, "boxes": boxes})
 
 
-import itertools
 import plistlib
 
 SCHED_DIR = os.path.expanduser("~/.claude/scheduled-tasks")
@@ -2902,58 +2901,9 @@ def _rt_save_meta(d, cron, enabled):
         json.dump({"cron": cron or "", "enabled": bool(enabled)}, f, indent=2)
 
 
-def _cron_field(expr, lo, hi):
-    """Expand one cron field (supports *, n, a-b, a,b, */step, a-b/step)."""
-    vals = set()
-    weekday = (lo, hi) == (0, 6)
-    for part in expr.split(","):
-        step = 1
-        rng = part
-        if "/" in part:
-            rng, s = part.split("/", 1)
-            step = int(s)
-        if rng.strip() == "*":
-            a, b = lo, hi
-        elif "-" in rng:
-            a, b = rng.split("-", 1)
-            a, b = int(a), int(b)
-        else:
-            a = b = int(rng)
-        for v in range(a, b + 1, step):
-            if weekday:
-                v %= 7   # standard cron allows 7 for Sunday; "0 9 * * 7" is valid
-            if lo <= v <= hi:
-                vals.add(v)
-    return sorted(vals)
-
-
-def cron_to_calendar(cron):
-    """Translate a 5-field cron to launchd StartCalendarInterval dict(s).
-    Raises ValueError on a bad or too-granular expression."""
-    f = (cron or "").split()
-    if len(f) != 5:
-        raise ValueError("Schedule must be a 5-field cron: minute hour day month weekday")
-    specs = [("Minute", f[0], 0, 59), ("Hour", f[1], 0, 23),
-             ("Day", f[2], 1, 31), ("Month", f[3], 1, 12), ("Weekday", f[4], 0, 6)]
-    axes = []
-    for key, expr, lo, hi in specs:
-        if expr.strip() == "*":
-            axes.append([(key, None)])
-        else:
-            try:
-                axes.append([(key, v) for v in _cron_field(expr, lo, hi)])
-            except ValueError as err:
-                raise ValueError("Could not parse cron field %r" % expr) from err
-    out = []
-    for combo in itertools.product(*axes):
-        d = {k: v for (k, v) in combo if v is not None}
-        if d:
-            out.append(d)
-    if not out:
-        raise ValueError("Schedule is too frequent to represent (pin a minute or hour)")
-    if len(out) > 200:
-        raise ValueError("Schedule expands to %d run times — make it less granular" % len(out))
-    return out
+# The cron and calendar math lives in ops.py, which the operations dashboard
+# shares with the routines below.
+from ops import cron_to_calendar  # noqa: E402
 
 
 def _label(d):
@@ -3165,6 +3115,15 @@ def routines_delete():
     except Exception:
         pass
     return jsonify({"ok": True})
+
+
+# ---- operations dashboard ------------------------------------------------------
+# static/ops.html is the full-screen dashboard for every launchd job and for the
+# Discord alert policy. Its API is /ops/api/*, built in ops.py.
+import ops  # noqa: E402
+
+OPS = ops.Ops(harness=HARNESS, data_dir=DATA_DIR)
+ops.register(app, OPS)
 
 
 # ---- watchers ----------------------------------------------------------------
