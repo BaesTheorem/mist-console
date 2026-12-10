@@ -122,7 +122,16 @@ Switch a chat to **default / acceptEdits / plan** via the perm badge and the Con
 
 ### Live switching
 
-The **model** badge switches a running chat over the control channel (`set_model`, what the TUI's `/model` sends): no restart, no cold MCP boot, prompt cache kept. **Permission mode** switches live between default / acceptEdits / plan (`set_permission_mode`); any switch into or out of bypass still restarts the backend, because the CLI refuses to enter bypass on a process that was not started with `--dangerously-skip-permissions`. **Thinking depth** (`--effort`) has no control request, so it still applies on the next message. The notice under the badge says which happened.
+The **model** badge switches a running chat over the control channel (`set_model`, what the TUI's `/model` sends): no restart, no cold MCP boot, prompt cache kept. **Permission mode** switches live between default / acceptEdits / plan (`set_permission_mode`); any switch into or out of bypass still restarts the backend, because the CLI refuses to enter bypass on a process that was not started with `--dangerously-skip-permissions`. **Thinking depth** switches live too: `apply_flag_settings` with the `effortLevel` key puts the level in the CLI's flag settings (null gives the CLI's default), and `get_settings` confirms the level in force. The notice under the badge says which happened.
+
+**No switch stops a turn in progress** (`ClaudeSession._restart_or_defer`, 2026-12-10). Some switches need a new backend: a control call that fails, a model switch after a CLI update, `POST /sessions/<id>/restart`. An idle backend stops at once. With a turn in flight the stop waits, and the next message that starts a turn does it. A message sent in the middle of the turn goes to the running backend and leaves the restart pending. `POST /sessions/<id>/restart` with `{"force": true}` stops a backend that hangs. Before this rule, a thinking-depth switch in the middle of a turn stopped the backend and nothing started the turn again: one chat stayed dead for an hour.
+
+- A turn is in flight from the CLI's `init` to its `result` (`_cli_turn`). The CLI sends one `init` for each turn and none at a bare spawn, so the flag also covers a turn that the CLI starts by itself when a background agent ends. `_turn_active` does not see such a turn. The idle reaper obeys the same flag.
+- The CLI holds one effort level for a whole turn. A switch in the middle of a turn applies from the next turn, and the API calls that remain in the current turn keep the old level. A fake Messages endpoint recorded `output_config.effort` for each request of claude 2.1.341: `low`, then `low` again after a switch to `high` during a tool call, then `high` on the next turn.
+- The CLI answers `success` to an effort level that it does not know, and to an empty string, and changes nothing. Thus the bridge reads `applied.effort` from `get_settings` before it reports a live switch.
+- The restart waits for the next message and not only for the end of the turn, because a backend that finished its turn can still hold agents and shells at work.
+
+Tests: `tests/test_switch_mid_turn.py`. The same cases ran against a real backend in a temp data folder on 2026-12-10 (a switch of depth and of model during a tool call, then a held restart). The bridge from before the change failed that run: the backend exited with 143 and the turn got no result.
 
 A mode pick also keeps the chat moving (`ClaudeSession.pick_permission`, behind `POST /sessions/<id>/permission`). The badge card, the phone sheet and the `mist-ask-mode` banner buttons all call that route.
 
@@ -188,7 +197,7 @@ A live number carries its age. `markStale(el, ageS, limitS, what)` dims a badge 
 
 ### Model list after a CLI update
 
-The model card refetches `/config` on every open, so a model the CLI update added shows without a page reload. A live chat lists its backend's own catalog; models from the binary scan that the catalog lacks are added with the note "new in the updated CLI". `set_model` on a backend that started before the binary changed restarts it under the new CLI (`--resume` keeps the context) instead of a live switch. `/sessions/<sid>/models` reports `outdated` for that case.
+The model card refetches `/config` on every open, so a model the CLI update added shows without a page reload. A live chat lists its backend's own catalog; models from the binary scan that the catalog lacks are added with the note "new in the updated CLI". `set_model` on a backend that started before the binary changed restarts it under the new CLI (`--resume` keeps the context) instead of a live switch. When a turn runs, that restart waits for the next message, and the old process switches by its own catalog for the remainder of the turn (see Live switching). `/sessions/<sid>/models` reports `outdated` for that case.
 
 ## Look: theme, font, text size
 
@@ -618,7 +627,7 @@ The gesture is owned by a tiny windowless background agent (`mist-hotkey-agent.p
 - [x] **Session list / resume**: dormant revival via `--resume <session_id>`.
 - [ ] **@-file mentions**: `@` path autocomplete in the composer.
 - [ ] **MIST voice**: speak responses via `mist-voice`; reactive avatar.
-- [x] **Runtime model/mode switch**: `set_model` / `set_permission_mode` control_requests instead of kill/restart (effort still restarts: no control request for it).
+- [x] **Runtime model/mode/effort switch**: `set_model` / `set_permission_mode` / `apply_flag_settings` control_requests instead of kill/restart. A restart that is still necessary waits for the turn to end.
 - [x] **MCP panel**: live status + reconnect / toggle / authenticate; elicitation cards.
 - [x] **Message actions**: edit & resend, regenerate, branch (truncating fork resume).
 - [x] **Compaction**: compact-now on the cost notices and the ctx card; boundary divider.
@@ -760,6 +769,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Artifacts drawer | top-bar button | chat-details sheet, **Artifacts**, or swipe from the right edge |
 | Permission cards (Allow, Deny, Chat about this) and their **Why MIST asks** line | inline, plus a banner with the same buttons and the short reason in its subtitle | inline; the reason wraps (long paths break anywhere) and the button row wraps to a second line on a narrow screen |
 | A mode pick that keeps the chat moving (a pick in the middle of a turn continues the turn; a pick answers an open `mist-ask-mode` ask) | badge card, and the banner buttons | chat-details sheet, permissions row: the same route, and the same chip in the chat |
+| A model or thinking-depth switch in the middle of a turn (the turn continues; the notice in the chat says when the switch applies) | model and think badge cards | chat-details sheet, model and thinking rows: the same routes, and the same notice |
 | Image attachments | paste or drop one or more images; each paste adds to the row of thumbnails above the composer, each thumbnail has its own remove button, up to 20 per message | the + picker takes several photos in one pick and adds them to the same row |
 | Inline images, audio, video, recipe cards, task checkboxes, progress bars, per-turn time stamps | inline | inline, same markup |
 | Recipe card table view (Cooking for Engineers) | toggle in the card header | same toggle; the header wraps to a second line, and the table scrolls sideways with the ingredient column pinned (`position: sticky`) |
@@ -793,7 +803,7 @@ Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-min
 
 ## Tests
 
-`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (202 tests, approximately 7 s).
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (231 tests, approximately 7 s).
 
 `tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
 

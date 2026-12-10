@@ -268,11 +268,11 @@ def test_the_inventory_names_each_state(box):
     assert doc["jobs"][0]["label"] == "com.exobrain.bad"            # the worst row comes first
 
 
-def judge(box, label, hist=None, wake_ago=86400.0, coverage_ago=86400.0, note=None, acted=0.0):
+def judge(box, label, hist=None, wake_ago=86400.0, coverage_ago=86400.0, note=None, acted=0.0, read_ago=0.0):
     now = time.time()
     job = box.ops.inventory()[label]
     return box.ops.assess(job, hist, now, {"wake": now - wake_ago, "boot": now - 10 * 86400},
-                          now - coverage_ago, note or {}, acted)
+                          now - coverage_ago, note or {}, acted, now - read_ago)
 
 
 def test_a_failed_last_run_is_serious_and_a_deferral_streak_is_a_warning(box):
@@ -318,6 +318,31 @@ def test_a_calendar_job_that_did_not_run_at_its_slot_is_flagged(box):
     assert judge(box, label, {"last": {"start": now - 3500, "cls": "ok"}})[0] == "good"
     assert judge(box, label, {"last": {"start": now - 30 * 3600, "cls": "ok"}}, wake_ago=120)[0] == "good"
     assert judge(box, label, None, coverage_ago=600)[0] == "good"   # the slot is older than the data
+
+
+def test_no_job_is_late_for_the_time_the_run_store_did_not_read(box):
+    """The store reads launchd's log at intervals. A run after the last read is
+    not on record, so the rules must not count that time against a job."""
+    label = box.job("com.exobrain.j")                       # every 1800 s: the limit is 1 h
+    box.aged(label)
+    now = time.time()
+    ran = {"last": {"start": now - 4500, "cls": "ok"}}      # 75 min before now
+    assert judge(box, label, ran)[0] == "warning"                           # the store read a moment ago
+    assert judge(box, label, ran, read_ago=1800)[0] == "good"               # at the last read it was 45 min
+    health, why = judge(box, label, {"last": {"start": now - 3 * 3600, "cls": "ok"}}, read_ago=1800)
+    assert health == "warning" and "No run for 2.5 h" in why[0]["text"]     # late at the last read too
+
+    cal = box.job("com.exobrain.cal")
+    slot = datetime.fromtimestamp(now - 1200)               # a slot 20 min before now
+    text = ops.edit_top_key(ops.edit_top_key(box.text(cal), "StartInterval", None), "StartCalendarInterval",
+                            ops.value_xml({"Hour": slot.hour, "Minute": slot.minute}))
+    box.installed(cal).write_text(text)
+    box.source(cal).write_text(text)
+    box.ops.forget()
+    box.aged(cal)
+    old = {"last": {"start": now - 30 * 3600, "cls": "ok"}}
+    assert judge(box, cal, old)[0] == "warning"                             # the slot is 20 min old and read
+    assert judge(box, cal, old, read_ago=1500)[0] == "good"                 # the last read was before the slot
 
 
 def test_a_run_that_does_not_end_is_flagged_when_its_log_is_silent(box):
@@ -540,6 +565,20 @@ def test_the_discord_document_counts_sends_and_blocks_for_each_source(box, monke
     assert row["alerts7"] == 1 and row["dm"]["sent7"] == 1 and row["dm"]["blocked7"] == 1
     assert box.ops.held_action("send")["ok"] and box.launchd.dm[-1][0] == ["--flush-now"]
     assert box.ops.discord_test()["ok"] and box.launchd.dm[-1][2] == "ops-dashboard-test"
+
+
+def test_the_detail_lists_the_newest_banners_and_gives_the_count_of_all(box, monkeypatch):
+    label = box.job("com.exobrain.loud")
+    now = time.time()
+    banners = box.root / "banners.jsonl"
+    banners.write_text("".join(json.dumps({"ts": str(now - 1000 + i), "job": label, "title": "b%d" % i}) + "\n"
+                               for i in range(ops.DETAIL_ROWS + 10)))
+    monkeypatch.setattr(box.ops, "banner_log", str(banners))
+    box.ops.forget()
+    doc = box.ops.detail(label)
+    assert len(doc["banners"]) == ops.DETAIL_ROWS and doc["banners_total"] == ops.DETAIL_ROWS + 10
+    assert doc["banners"][0]["title"] == "b%d" % (ops.DETAIL_ROWS + 9)      # newest first
+    assert (len(doc["sends"]), doc["sends_total"]) == (0, 0)
 
 
 def test_a_tap_counts_only_for_the_banner_whose_id_the_notifier_logged(box, monkeypatch):

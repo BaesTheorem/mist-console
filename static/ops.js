@@ -501,7 +501,7 @@ function renderDetail() {
     x.managed ? h("div", { class: "hint" }, "Settings > routines owns the schedule and the plist of this job.") : null,
     x.owner === "third" ? h("div", { class: "hint" }, "Another vendor owns this job. The dashboard can start, stop, enable and disable it, and it does not edit it.") : null);
   const tabs = [["overview", "Overview"], ["runs", "Runs" + (x.runs.length ? " " + x.runs.length : "")], ["log", "Log"],
-    ["plist", "Plist"], ["alerts", "Alerts" + (x.banners.length + x.sends.length ? " " + (x.banners.length + x.sends.length) : "")]];
+    ["plist", "Plist"], ["alerts", "Alerts" + (alertCount(x) ? " " + alertCount(x) : "")]];
   const bar = h("div", { class: "tabs d-tabs", role: "tablist" }, tabs.map(([id, label]) =>
     h("a", { class: S.tab === id ? "active" : "", role: "tab", tabindex: 0, onclick: () => switchTab(id),
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchTab(id); } } }, label)));
@@ -770,14 +770,22 @@ function tabPlist(body, x) {
     editable && x.source ? h("div", { class: "hint" }, "The source is in a git repo: commit the change there.") : null));
 }
 
+// The engine sends the newest rows of each list and the count of all of them.
+function alertCount(x) {
+  return Math.max(x.banners_total || 0, x.banners.length) + Math.max(x.sends_total || 0, x.sends.length);
+}
+function lastOf(shown, total, word) {
+  return total > shown ? h("div", { class: "hint" }, "The last " + shown + " of " + total + " " + word + " on record.") : null;
+}
+
 function tabAlerts(body, x) {
-  body.append(sec("Banners from this job",
+  body.append(sec("Banners from this job", lastOf(x.banners.length, x.banners_total || 0, "banners"),
     x.banners.length ? h("table", { class: "mini" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Alert"))),
       h("tbody", null, x.banners.map((b) => h("tr", null, h("td", { class: "when" }, dayClock(b.ts)),
         h("td", { class: "wrap" }, h("b", { style: "color:var(--hud-text);font-weight:500" }, b.title), b.body ? " " + b.body : "",
           b.tapped ? h("span", { class: "tag", title: "You clicked this banner on the Mac." }, "opened") : null)))))
       : h("div", { class: "hint" }, "None on record for this job. A banner from before 2026-12-10 carries no job name, so most older banners count for no job.")));
-  body.append(sec("Discord sends",
+  body.append(sec("Discord sends", lastOf(x.sends.length, x.sends_total || 0, "sends"),
     x.sends.length ? h("table", { class: "mini" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Result"), h("th", null, "Text"))),
       h("tbody", null, x.sends.map((s) => h("tr", null, h("td", { class: "when" }, dayClock(s.ts)), h("td", null, sendMark(s.action)),
         h("td", { class: "wrap" }, s.text + (s.reason ? " (" + s.reason + ")" : ""))))))

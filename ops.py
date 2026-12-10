@@ -51,6 +51,7 @@ WALK_SKIP = {".git", "node_modules", ".venv", "venv", "build", "dist", "Pods", "
 PLIST_NAME = re.compile(r"^(com|org|net|io|us|dev|app)\.[A-Za-z0-9._-]+\.plist$")
 LEVELS = {"off": -1, "good": 0, "warning": 1, "serious": 2, "critical": 3}
 LOUD_PER_WEEK = 25                   # banners in 7 days that put a job in the Loud lane
+DETAIL_ROWS = 60                     # banners, and Discord sends, in the detail pane
 CAL_GRACE = 600                      # seconds a calendar slot can be overdue
 PLIST_MAX = 200_000
 # Jobs that never send to Discord, by a standing decision. The switch has no effect on them.
@@ -1203,7 +1204,7 @@ class Ops:
                                            "the plist or a reason in the notes.")
         return out
 
-    def assess(self, job, hist, now, host, coverage, note, acted):
+    def assess(self, job, hist, now, host, coverage, note, acted, seen=None):
         """(health, reasons) from the state, the last result, the schedule and
         the run history. `hist` is this job's entry of the 24-hour history."""
         reasons = []
@@ -1266,25 +1267,29 @@ class Ops:
         evidence = max(_f(last.get("start")), job["_log_mtime"])
         awake = max(host.get("wake", 0), host.get("boot", 0))
         floor = max(acted, job.get("_plist_mtime") or 0.0)
+        # `seen` is the time the run store last read launchd's log. A run
+        # after that time is not on record yet, so no rule below says that a
+        # job is late for the span from `seen` to now.
+        seen = now if seen is None else min(now, seen)
         if running and sched["kind"] == "interval" and sched["seconds"] and cls == "run":
             # launchd starts no second copy, so a run that hangs stops the
             # schedule while the job shows as alive. A write to the log counts
             # as a sign of life.
             n = sched["seconds"]
             started = _f(last.get("start"))
-            if started and now - max(started, job["_log_mtime"], awake) > max(3 * n, n + 600):
+            if started and seen - max(started, job["_log_mtime"], awake) > max(3 * n, n + 600):
                 add("warning", "A run started %s ago and it is not complete (expected every %s)."
                     % (_span(int((now - started) // 60 * 60)), _span(n)))
         elif not running and sched["kind"] == "interval" and sched["seconds"]:
             n = sched["seconds"]
             limit = max(2 * n, n + 600)
             ref = max(evidence, awake, floor, coverage if not evidence else 0)
-            if now - ref > limit:
-                seen = "No run for %s" % _span(int((now - evidence) // 60 * 60)) if evidence else "No run on record"
-                add("warning", "%s (expected every %s)." % (seen, _span(n)))
+            if seen - ref > limit:
+                gone = "No run for %s" % _span(int((seen - evidence) // 60 * 60)) if evidence else "No run on record"
+                add("warning", "%s (expected every %s)." % (gone, _span(n)))
         elif not running and sched["kind"] == "calendar" and sched["slots"]:
-            prev = prev_fire(sched["slots"], now)
-            if prev and prev >= max(coverage, floor) and now - max(prev, awake) > CAL_GRACE \
+            prev = prev_fire(sched["slots"], seen)
+            if prev and prev >= max(coverage, floor) and seen - max(prev, awake) > CAL_GRACE \
                     and evidence < prev - 60:
                 add("warning", "Missed the %s slot: no run since then."
                     % datetime.fromtimestamp(prev).strftime("%a %H:%M"))
@@ -1346,6 +1351,7 @@ class Ops:
         h24 = self.history(24, 48)
         strip = h24 if (hours, bins) == (24, 48) else self.history(hours, bins)
         coverage = _f(h24.get("coverage_start"), now)
+        seen = _f(h24.get("last_ingest"), now) or now
         host = self.host_times()
         notes = self.notes()
         acted = self._load("state.json")
@@ -1379,7 +1385,7 @@ class Ops:
         for label, job in jobs.items():
             note = _d(notes.get(label))
             hist = (h24.get("labels") or {}).get(label) or {}
-            health, reasons = self.assess(job, hist, now, host, coverage, note, _f(acted.get(label)))
+            health, reasons = self.assess(job, hist, now, host, coverage, note, _f(acted.get(label)), seen)
             lint = self.lint(job, note)
             sh = (strip.get("labels") or {}).get(label) or {}
             last = hist.get("last") or {}
@@ -1469,16 +1475,18 @@ class Ops:
             info = tail_file(p)
             info["path"] = self.short(p)
             logs.append(info)
-        banners = [r for r in self.banners() if self.attribute(r, labels) == label][-60:]
+        # The page lists the newest DETAIL_ROWS of each kind and shows the full count.
+        mine = [r for r in self.banners() if self.attribute(r, labels) == label]
         taps = self.taps()
         banners = [{"ts": _f(r.get("ts")), "title": str(r.get("title") or "")[:200],
                     "body": str(r.get("body") or "")[:600], "discord": bool(r.get("discord")),
                     "tapped": str(r.get("nid") or "") in taps}
-                   for r in reversed(banners)]
+                   for r in reversed(mine[-DETAIL_ROWS:])]
+        sent = [r for r in self.ledger() if r.get("source") == label]
         sends = [{"ts": _f(r.get("ts")), "action": str(r.get("action") or ""),
                   "chars": r.get("chars"), "text": str(r.get("text") or "")[:400],
                   "reason": str(r.get("reason") or "")}
-                 for r in reversed([r for r in self.ledger() if r.get("source") == label][-60:])]
+                 for r in reversed(sent[-DETAIL_ROWS:])]
         actions = [r for r in _jsonl(os.path.join(self.data, "actions.jsonl"), 400_000)
                    if r.get("label") == label][-20:]
         pol = self.policy()
@@ -1511,6 +1519,7 @@ class Ops:
             "argv": job["_argv"], "sched": dict(sched, upcoming=upcoming),
             "launchd": self.print_info(label) if job["loaded"] else None,
             "runs": self.runs(label, 200), "logs": logs, "banners": banners, "sends": sends,
+            "banners_total": len(mine), "sends_total": len(sent),
             "actions": list(reversed(actions)), "note": note, "watcher": job["watcher"],
             "dm": dict(rule, exempt=DISCORD_EXEMPT.get(label)),
             "lint": self.lint(job, note), "can": self.abilities(job), "backups": backups,
