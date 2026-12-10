@@ -379,8 +379,10 @@ table.mini td.when { white-space: nowrap; }
 /* ---- Discord view ---- */
 .dgrid { display: grid; gap: var(--s2); grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dgrid .tile { min-height: 132px; gap: var(--s1); }
-.dcols { display: grid; gap: var(--s2); grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
-#discordView .jrow { flex-wrap: nowrap; }
+.dcols { display: grid; gap: var(--s2); grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+/* The name stays on one line and the kind tag goes under it when the row is narrow,
+   so the eight columns fit the panel with no sideways scroll at 1440. */
+#discordView .jrow { flex-wrap: wrap; row-gap: 2px; }
 #discordView .jname { overflow-wrap: normal; white-space: nowrap; }
 .pad { padding: var(--s2) var(--s2) var(--s2) var(--s3); display: grid; gap: 12px; align-content: start; }
 .scroll { max-height: 440px; overflow: auto; }
@@ -438,6 +440,14 @@ dialog#confirm button.danger { background: var(--st-critical); color: #fff; }
   #deck { grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); }
 }
 
+/* The Discord view needs 1384px for four tiles in a row (the quiet-hours row is
+   290px) and 1371px for the two columns (the sources table is 783px). Under
+   that, the tiles go two in a row and the panels go one below the other. */
+@media (max-width: 1400px) {
+  .dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dcols { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* ---- phone: one column, the detail is a full sheet ---- */
 @media (max-width: 760px) {
   body { overflow: auto; display: block; block-size: auto; }
@@ -484,6 +494,27 @@ dialog#confirm button.danger { background: var(--st-critical); color: #fff; }
   .dgrid { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
   .dcols { grid-template-columns: minmax(0, 1fr); }
   .pad { padding: 12px; }
+  /* A table of the Discord view becomes one card for each row: the name and the
+     switch on the first line, the counts with their labels below, then the mute
+     control. Thus no control is behind a sideways scroll. */
+  #discordView .scroll { max-height: none; overflow: visible; }
+  table.cards thead { display: none; }
+  table.cards, table.cards tbody { display: block; }
+  table.cards tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 0;
+    border-bottom: 1px solid rgba(28, 58, 79, .55); }
+  table.cards tbody tr::before { content: ""; order: 2; flex: 0 0 100%; margin-top: -6px; }
+  table.cards td { display: block; padding: 0; border: 0; text-align: left; }
+  table.cards td:empty { display: none; }
+  table.cards td.c-name { order: 0; flex: 1 1 0; min-inline-size: 0; }
+  table.cards td.c-src { font-weight: 600; color: var(--hud-text); overflow-wrap: anywhere; }
+  table.cards td.c-send { order: 1; flex: 0 0 auto; }
+  table.cards td.c-send label.switch { transform-origin: right center; }
+  table.cards td.c-n { order: 3; flex: 0 0 auto; color: var(--hud-text); }
+  table.cards td.c-n[data-l]::before { content: attr(data-l); margin-right: 6px; font: 600 10.5px var(--ui);
+    letter-spacing: .1em; text-transform: uppercase; color: var(--hud-faint); }
+  table.cards td.c-mute { order: 4; flex: 1 1 100%; }
+  table.cards td.c-mute .field { inline-size: 100%; }
+  table.cards td.c-text { order: 4; flex: 1 1 100%; }
   textarea.ta { height: 46vh; }
   button.hb { height: 36px; }
 }

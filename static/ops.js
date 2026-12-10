@@ -891,18 +891,18 @@ function renderDiscord() {
 
   // sources
   const body = h("tbody", null, d.sources.map((s) => h("tr", null,
-    h("td", null, h("div", { class: "jrow" }, h("span", { class: "jname" }, s.name), h("span", { class: "tag" }, s.is_job ? s.kind : "not a job"))),
-    h("td", { class: "num" }, s.banners7 || ""), h("td", { class: "num" }, s.banners7 ? s.taps7 : ""),
-    h("td", { class: "num" }, s.sent7 || ""), h("td", { class: "num" }, s.blocked7 || ""),
-    h("td", null, s.last ? dayClock(s.last) : ""),
-    h("td", null, s.exempt ? h("span", { class: "hint", title: s.exempt }, "banner only") : sw(s.send, (e) => setSource(s.id, { send: e.target.checked }))),
-    h("td", null, s.exempt ? "" : muteSelect(s.id, s)))));
+    h("td", { class: "c-name" }, h("div", { class: "jrow" }, h("span", { class: "jname" }, s.name), h("span", { class: "tag" }, s.is_job ? s.kind : "not a job"))),
+    h("td", { class: "num c-n", "data-l": "banners" }, s.banners7 || ""), h("td", { class: "num c-n", "data-l": "opened" }, s.banners7 ? s.taps7 : ""),
+    h("td", { class: "num c-n", "data-l": "DMs" }, s.sent7 || ""), h("td", { class: "num c-n", "data-l": "stopped" }, s.blocked7 || ""),
+    h("td", { class: "when c-n", "data-l": "last DM" }, s.last ? dayClock(s.last) : ""),
+    h("td", { class: "c-send" }, s.exempt ? h("span", { class: "hint", title: s.exempt }, "banner only") : sw(s.send, (e) => setSource(s.id, { send: e.target.checked }))),
+    h("td", { class: "c-mute" }, s.exempt ? "" : muteSelect(s.id, s)))));
   const addSel = h("select", { "aria-label": "Job to silence" }, h("option", { value: "" }, "another job ..."), d.jobs.map((j) => h("option", { value: j.id }, j.name)));
   const sources = h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Who sends"),
     h("div", { class: "hint" }, "One row for each job or sender with an alert in the last 7 days, or with a rule. The counts are for 7 days. " +
       "A switch here stops the DM and keeps the banner. Stopped: held for quiet hours, muted, or switched off. " +
       "Opened: banners you clicked on the Mac. A banner you read and did not click is not in that count."),
-    h("div", { class: "scroll" }, h("table", { class: "mini" },
+    h("div", { class: "scroll" }, h("table", { class: "mini cards" },
       h("thead", null, h("tr", null, h("th", null, "Source"), h("th", { class: "num" }, "Banners"), h("th", { class: "num" }, "Opened"), h("th", { class: "num" }, "DMs"),
         h("th", { class: "num" }, "Stopped"), h("th", null, "Last DM"), h("th", null, "Send"), h("th", null, "Mute"))), body)),
     h("div", { class: "row" }, h("span", { class: "hint" }, "Silence"), field(addSel, "max-width:260px"),
@@ -923,14 +923,14 @@ function renderDiscord() {
     { label: "sent", color: css("--data-1"), size: 6 }, { label: "held or dropped", color: css("--data-2"), size: 6 }], { unit: "", ints: true }));
 
   const hist = h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Send history"),
-    d.history.length ? h("div", { class: "scroll" }, h("table", { class: "mini" },
+    d.history.length ? h("div", { class: "scroll" }, h("table", { class: "mini cards" },
       h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Source"), h("th", null, "Result"), h("th", null, "Text"))),
-      h("tbody", null, d.history.map((r) => h("tr", null, h("td", { class: "when" }, dayClock(r.ts, true)), h("td", null, r.source), h("td", null, sendMark(r.action)),
-        h("td", { class: "wrap" }, (r.count ? r.count + " alerts: " : "") + r.text + (r.reason ? " (" + r.reason + ")" : "")))))))
+      h("tbody", null, d.history.map((r) => h("tr", null, h("td", { class: "when c-n" }, dayClock(r.ts, true)), h("td", { class: "c-name c-src" }, r.source), h("td", { class: "c-send" }, sendMark(r.action)),
+        h("td", { class: "wrap c-text" }, (r.count ? r.count + " alerts: " : "") + r.text + (r.reason ? " (" + r.reason + ")" : "")))))))
       : h("div", { class: "hint" }, "Nothing sent since the ledger started.")));
 
   const held = d.held.length ? h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Waiting for quiet hours to end"),
-    h("table", { class: "mini" }, h("tbody", null, d.held.map((r) => h("tr", null, h("td", { class: "when" }, dayClock(r.ts)), h("td", null, r.source), h("td", { class: "wrap" }, r.text))))))) : null;
+    h("table", { class: "mini cards" }, h("tbody", null, d.held.map((r) => h("tr", null, h("td", { class: "when c-n" }, dayClock(r.ts)), h("td", { class: "c-name c-src" }, r.source), h("td", { class: "wrap c-text" }, r.text))))))) : null;
 
   fill(root, tiles, held, h("div", { class: "dcols" }, sources, side), hist);
   root.scrollTop = keep;
@@ -1041,6 +1041,10 @@ setInterval(() => {
 
 const want = new URLSearchParams(location.search);
 if (want.get("lane")) S.lane = want.get("lane");
+if (want.get("win") === "7d") {
+  S.win = "7d";
+  for (const o of document.querySelectorAll("#window button")) o.classList.toggle("on", o.dataset.w === "7d");
+}
 if (want.get("view") === "discord") setView("discord");
 load(true).then(async () => {
   if (!want.get("job")) return;

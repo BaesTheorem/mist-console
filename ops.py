@@ -112,7 +112,7 @@ def cron_to_calendar(cron):
     if not out:
         raise ValueError("Schedule is too frequent to represent (pin a minute or hour)")
     if len(out) > 200:
-        raise ValueError("Schedule expands to %d run times — make it less granular" % len(out))
+        raise ValueError("Schedule expands to %d run times, and the limit is 200" % len(out))
     return out
 
 

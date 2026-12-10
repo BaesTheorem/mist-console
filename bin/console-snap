@@ -23,8 +23,8 @@ is 500 by default. Example, the operations dashboard at two widths:
         bin/console-snap OUTDIR 1440,390 1 "" body
 
 CONSOLE_SNAP_EVAL is a JS expression that runs at each width, after the
-layout settles. Its value prints as one line, so a layout bug can be measured
-(a computed style, a bounding box) and not only seen.
+layout settles. Its value prints as one line. Use it to measure a layout bug
+(a computed style, a bounding box) when the picture does not show the cause.
 """
 import os, sys, json, pathlib
 from Foundation import NSURL, NSURLRequest, NSRunLoop, NSDate, NSMakeRect, NSIntersectsRect
