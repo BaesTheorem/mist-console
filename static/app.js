@@ -5871,7 +5871,6 @@ $("#settingsBtn").addEventListener("click", () => {
   renderFontList();                        // reflect the active font
   loadRoutines();                          // routines now live as a settings section
   loadMcpPanel();                          // MCP servers: live status + reconnect/toggle/auth
-  loadWatchers();                          // watchers section (launchd watch jobs)
   loadRemote();                            // phone section: remote access + pairing
   if (window.MODS) { MODS.loadModsPanel(); MODS.loadFlagsPanel(); }   // mods + claude flags sections
   $("#bmPanel").hidden = true;
@@ -6292,116 +6291,45 @@ $("#routineNew").addEventListener("click", () => {
   $("#routinesBody").prepend(card);
 });
 
-/* ---------- watchers panel (harness watchers/: launchd "ping me when X" jobs) ---------- */
-function buildWatcherCard(w) {
-  const d = el("details", "routine");
-  const s = el("summary");
-  s.appendChild(el("span", "rname", esc(w.name)));
-  const state = w.loaded ? "● watching" : (w.expired ? "○ expired" : "○ off");
-  s.appendChild(el("span", "rdot " + (w.loaded ? "on" : "off"), state));
-  const meta = [w.every ? "every " + w.every : "", w.expires ? "expires " + w.expires : "never expires"]
-    .filter(Boolean).join(" · ");
-  const line = [w.subject || w.description, meta].filter(Boolean).join("  ·  ");
-  if (line) s.appendChild(el("div", "rdesc", esc(line)));
-  d.appendChild(s);
-
-  const form = el("form");
-  form.addEventListener("submit", (e) => e.preventDefault());
-  if (w.description && w.subject) form.appendChild(el("div", "rt-hint", esc(w.description)));
-  form.appendChild(el("div", "wt-poll", esc(w.last_poll ? "last poll: " + w.last_poll : "never run")));
-
-  const fExp = rtField("self-disarm date (UTC, blank = never)", "input", w.expires || "", "YYYY-MM-DD");
-  form.appendChild(fExp.wrap);
-
-  const actions = el("div", "rt-actions");
-  const toggle = el("button", null, w.loaded ? "Disable" : "Enable");
-  const run = el("button", null, "Poll now");
-  const saveExp = el("button", null, "Save expiry");
-  const log = el("button", null, "Log");
-  const del = el("button", "rt-del", "Delete");
-  [toggle, run, saveExp, log, del].forEach((b) => { b.type = "button"; actions.appendChild(b); });
-  form.appendChild(actions);
-  const status = el("div", "rt-status", "");
-  form.appendChild(status);
-  const logPre = el("pre", "wt-log");
-  logPre.hidden = true;
-  form.appendChild(logPre);
-  d.appendChild(form);
-
-  const post = async (url, body) => (await fetch(url, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })).json();
-  const setStatus = (cls, text) => { status.className = "rt-status" + (cls ? " " + cls : ""); status.textContent = text; };
-
-  toggle.addEventListener("click", async () => {
-    setStatus("", w.loaded ? "disabling…" : "enabling…");
-    try {
-      const res = await post("/watchers/toggle", { name: w.name, enabled: !w.loaded });
-      if (!res.ok) { setStatus("err", res.error || "failed"); return; }
-      setStatus("ok", w.loaded ? "disabled" : "enabled");
-      setTimeout(loadWatchers, 600);
-    } catch (e) { setStatus("err", "failed"); }
-  });
-
-  run.addEventListener("click", async () => {
-    setStatus("", "polling…");
-    try {
-      const res = await post("/watchers/run", { name: w.name });
-      if (res.ok) setStatus("ok", "poll started, check the log in a moment");
-      else setStatus("err", res.error || "failed");
-    } catch (e) { setStatus("err", "failed"); }
-  });
-
-  saveExp.addEventListener("click", async () => {
-    setStatus("", "saving…");
-    try {
-      const res = await post("/watchers/expiry", { name: w.name, expires: fExp.inp.value.trim() });
-      if (!res.ok) { setStatus("err", res.error || "save failed"); return; }
-      setStatus("ok", "saved");
-      setTimeout(loadWatchers, 600);
-    } catch (e) { setStatus("err", "save failed"); }
-  });
-
-  log.addEventListener("click", async () => {
-    if (!logPre.hidden) { logPre.hidden = true; return; }
-    logPre.textContent = "loading…"; logPre.hidden = false;
-    try {
-      const res = await (await fetch("/watchers/log/" + encodeURIComponent(w.name))).json();
-      logPre.textContent = res.log || res.error || "(empty)";
-    } catch (e) { logPre.textContent = "could not read the log"; }
-    logPre.scrollTop = logPre.scrollHeight;
-  });
-
-  let armed = false;
-  del.addEventListener("click", async () => {
-    if (!armed) {
-      armed = true; del.textContent = "Confirm delete"; del.classList.add("armed");
-      setTimeout(() => { armed = false; del.textContent = "Delete"; del.classList.remove("armed"); }, 3000);
-      return;
-    }
-    try {
-      await post("/watchers/delete", { name: w.name });
-      loadWatchers();
-    } catch (e) {}
-  });
-  return d;
+/* ---------- operations dashboard (static/ops.html, API in ops.py) ----------
+   A full-screen layer with the dashboard in a frame: every launchd job and the
+   Discord alert policy. It replaced the watchers section of settings on
+   2026-12-10. The dashboard is its own document, so its styles (Beer CSS) and
+   the styles of this page do not meet. The frame exists only while the layer
+   is open, so a closed dashboard polls nothing. `query` is the dashboard's own
+   URL query, for example "lane=attention" or "view=discord". */
+let _opsLayer = null;
+function openOps(query) {
+  if (_opsLayer) return;
+  $("#capPanel").hidden = true;
+  closeAnchoredCards();
+  const frame = document.createElement("iframe");
+  frame.title = "Operations";
+  frame.src = "/ops.html" + (typeof query === "string" && query ? "?" + query : "");
+  _opsLayer = document.createElement("div");
+  _opsLayer.id = "opsLayer";
+  _opsLayer.appendChild(frame);
+  document.body.appendChild(_opsLayer);
+  // Keys go to the frame (its own Esc closes it, "/" finds a job).
+  frame.addEventListener("load", () => { try { frame.contentWindow.focus(); } catch (_) {} });
+  document.addEventListener("keydown", opsKeys, true);
 }
-function renderWatchers(list) {
-  const body = $("#watchersBody");
-  body.innerHTML = "";
-  setCount("#nWatchers", list);
-  if (!list.length) {
-    body.appendChild(el("div", "qa-note", "No watchers yet. Ask MIST in chat to build one."));
-  }
-  list.forEach((w) => body.appendChild(buildWatcherCard(w)));
+function closeOps() {
+  if (!_opsLayer) return;
+  _opsLayer.remove();
+  _opsLayer = null;
+  document.removeEventListener("keydown", opsKeys, true);
+  if (!isPhone()) input.focus();
 }
-async function loadWatchers() {
-  try {
-    const u = await (await fetch("/watchers")).json();
-    renderWatchers(u.watchers || []);
-  } catch (_) { renderWatchers([]); }
+function opsKeys(e) {   // reaches this page only while the frame does not hold the focus
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeOps(); }
 }
+// The dashboard's close button and its Esc key send this from the frame.
+window.addEventListener("message", (e) => {
+  if (e.origin === location.origin && e.data && e.data.type === "mist-ops-close") closeOps();
+});
+$("#opsBtn").addEventListener("click", () => openOps());
+$("#opsOpen").addEventListener("click", () => openOps());
 
 /* ---------- collapsible settings sections ---------- */
 (function wireCollapsibleSettings() {
@@ -8632,6 +8560,7 @@ function openTabSheet(tab) {
   const foot = (id, run) => { const b = $(id); if (b) b.addEventListener("click", () => { closeRailDrawer(); run(); }); };
   foot("#railSaved", () => toggleBookmarks());
   foot("#railOffline", () => { location.href = "mist://offline"; });
+  foot("#railOps", () => openOps());
   foot("#railSettings", () => $("#settingsBtn").click());
   const gear = $("#settingsBtn"), rs = $("#railSettings");
   if (gear && rs) {

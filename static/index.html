@@ -59,6 +59,7 @@ if(_rw>=120&&_rw<=560&&_rw!==196)document.documentElement.style.setProperty("--r
     <span class="badge clickable fleet" id="fleet" hidden title="Everything running across all chats">running</span>
   </div>
   <div class="actions">
+    <md-icon-button id="opsBtn" touch-target="none" title="Operations · every launchd job and the Discord alerts" aria-label="Operations"><md-icon>monitor_heart</md-icon></md-icon-button>
     <md-icon-button id="artBtn" touch-target="none" title="Artifacts · every image, audio clip, video, 3D model and file made in this chat" aria-label="Artifacts" aria-pressed="false"><md-icon>perm_media</md-icon></md-icon-button>
     <md-icon-button id="settingsBtn" touch-target="none" title="Settings · active MCP servers + tools" aria-label="Settings"><md-icon>settings</md-icon></md-icon-button>
   </div>
@@ -141,6 +142,7 @@ if(_rw>=120&&_rw<=560&&_rw!==196)document.documentElement.style.setProperty("--r
     <div id="railFoot" class="phone-only">
       <button type="button" id="railSaved"><span class="msi">bookmarks</span>Saved</button>
       <button type="button" id="railOffline" class="shell-only"><span class="msi">cloud_download</span>Offline</button>
+      <button type="button" id="railOps" title="Operations"><span class="msi">monitor_heart</span>Ops</button>
       <button type="button" id="railSettings"><span class="msi">settings</span>Settings</button>
     </div>
   </nav>
@@ -199,12 +201,13 @@ if(_rw>=120&&_rw<=560&&_rw!==196)document.documentElement.style.setProperty("--r
       <div class="notes-hint">Every banner MIST has sent, newest first. Click one to reopen what it pointed at.</div>
       <div id="notifList"></div>
     </div>
-    <h4>watchers <span class="count" id="nWatchers"></span></h4>
-    <div id="watchersSection">
-      <div id="watchersBody"></div>
-      <div class="routines-foot">
-        <div class="watchers-note routines-note">Ad-hoc "ping me when X changes" launchd jobs living in <code>watchers/</code> in the harness. Each polls on its own schedule and alerts via Discord DM + a spoken notification. To add one, just ask MIST in chat and she'll build it.</div>
-      </div>
+    <!-- The launchd jobs (watchers and all others) and the Discord alert
+         switches are on the operations dashboard: static/ops.html, opened as a
+         full-screen layer by openOps() in app.js. -->
+    <h4>operations</h4>
+    <div id="opsSection">
+      <button type="button" id="opsOpen" class="rt-new"><span class="msi">monitor_heart</span> open the operations dashboard</button>
+      <div class="routines-note">Every launchd job on this Mac (watchers, tasks, servers, routines): its state, run history, log, schedule and plist, and the Discord alert switches, mutes and quiet hours. The button in the top bar opens the same view.</div>
     </div>
     <h4>theme</h4><div id="themeList"></div>
     <h4>crystal</h4><div id="crystalList"></div>

@@ -193,9 +193,13 @@ function buildKpis() {
   const ringNum = sv("text", { x: 64, y: 68 });
   const ringUnit = sv("text", { class: "unit", x: 64, y: 82 });
   const ring = sv("svg", { class: "ring", viewBox: "0 0 128 128", role: "img" },
-    sv("circle", { class: "ticks", cx: 64, cy: 64, r: 61 }),
     sv("circle", { class: "track", cx: 64, cy: 64, r: 50 }), val,
     sv("circle", { class: "inner", cx: 64, cy: 64, r: 41 }), ringNum, ringUnit);
+  // The tick ring is an element of its own: the compositor turns one cached
+  // layer. As a circle inside the ring it made WebKit paint the whole ring
+  // again for each frame (7% CPU and 5% GPU, measured with bin/webview-cost).
+  const ticks = sv("svg", { class: "ringticks", viewBox: "0 0 128 128", "aria-hidden": "true" },
+    sv("circle", { cx: 64, cy: 64, r: 61 }));
   const tile = (key, label, lane, extra) => {
     const num = h("div", { class: "num" });
     const sub = h("div", { class: "sub" });
@@ -208,7 +212,7 @@ function buildKpis() {
   const heroSub = h("div", { class: "sub" });
   K.hero = { num: heroNum, sub: heroSub };
   root.replaceChildren(
-    h("button", { class: "tile panel hero rise", onclick: () => setLane("attention") }, h("div", { class: "ringbox" }, ring),
+    h("button", { class: "tile panel hero rise", onclick: () => setLane("attention") }, h("div", { class: "ringbox" }, ticks, ring),
       h("div", null, cap("Needs attention"), heroNum, heroSub)),
     tile("loaded", "Loaded in launchd", () => setLane("all")),
     tile("off", "Off", () => setLane("off")),
@@ -238,8 +242,11 @@ function renderKpis(d) {
   fill(K.hero.sub, parts.length ? parts : h("span", { "data-h": "good" }, icon("check_circle", { class: "fill" }), "every loaded job is healthy"));
   setNum(K.loaded.num, s.loaded, "/ " + s.installed + " installed");
   fill(K.loaded.sub, s.running + " with a live process");
-  setNum(K.off.num, s.off);
-  fill(K.off.sub, "disabled, parked, expired, or not installed");
+  const offJobs = d.jobs.filter((j) => inLane(j, "off"));          // the same rule as the Off lane
+  const offBad = offJobs.filter((j) => LEVEL[j.health] > 0).length;
+  setNum(K.off.num, offJobs.length);
+  fill(K.off.sub, "disabled, parked, expired, or not installed",
+    offBad ? h("span", null, offBad + " of them need" + (offBad === 1 ? "s" : "") + " attention") : null);
   const total = d.jobs.reduce((a, j) => a + j.alerts7, 0);
   setNum(K.alerts.num, total);
   fill(K.alerts.sub, s.loud + " loud job" + (s.loud === 1 ? "" : "s") + " (" + d.loud_per_week + "+ in 7 d)",
@@ -348,7 +355,9 @@ function renderTable(d) {
       h("td", { class: "c-last" }, lastCell(j, t)),
       h("td", { class: "c-next" }, nextCell(j, t)),
       h("td", { class: "c-strip" }, strip(j.cells)),
-      h("td", { class: "c-alerts" }, j.loud ? icon("campaign", { title: "Loud: " + d.loud_per_week + " or more banners in 7 days" }) : null, j.alerts7 || ""),
+      h("td", { class: "c-alerts", title: j.alerts7 ? j.alerts7 + " banners in 7 days. You opened " + j.taps7 + " of them on the Mac." : null },
+        j.loud ? icon("campaign", { title: "Loud: " + d.loud_per_week + " or more banners in 7 days" }) : null, j.alerts7 || "",
+        j.alerts7 ? h("span", { class: "opened" }, j.taps7 + " opened") : null),
       h("td", { class: "c-dm" }, dmIcon(j.dm)),
       h("td", { class: "c-act" }, j.can.includes("run")
         ? iconBtn("play_arrow", "Run now", null, { "data-run": j.label }) : null)));
@@ -555,7 +564,7 @@ function tabOverview(body, x, row) {
     h("div", { class: "switchrow" }, h("div", null, h("div", null, "Send this job's alerts to Discord"),
       h("div", { class: "hint" }, dm.exempt || "The banner on the Mac is not affected.")), h("label", { class: "switch" }, sw, h("span", null))),
     dm.exempt ? null : h("div", { class: "row" }, h("span", { class: "hint" }, "Mute"), muteSelect(x.label, dm)),
-    row ? h("div", { class: "hint mono" }, row.alerts7 + " banners, " + row.dm.sent7 + " DMs sent, " + row.dm.blocked7 + " held or dropped in 7 days") : null));
+    row ? h("div", { class: "hint mono" }, row.alerts7 + " banners (" + row.taps7 + " opened on the Mac), " + row.dm.sent7 + " DMs sent, " + row.dm.blocked7 + " held or dropped in 7 days") : null));
 
   // house rules
   if (x.owner === "ours") {
@@ -602,7 +611,7 @@ function tabOverview(body, x, row) {
 
   if (x.actions.length) {
     body.append(sec("Done from this dashboard", h("table", { class: "mini" }, h("tbody", null, x.actions.map((a) =>
-      h("tr", null, h("td", null, dayClock(a.ts, true)), h("td", null, a.action + (a.ok ? "" : " (failed)")), h("td", { class: "wrap" }, a.detail)))))));
+      h("tr", null, h("td", { class: "when" }, dayClock(a.ts, true)), h("td", null, a.action + (a.ok ? "" : " (failed)")), h("td", { class: "wrap" }, a.detail)))))));
   }
 }
 
@@ -679,7 +688,7 @@ function tabRuns(body, x) {
     h("thead", null, h("tr", null, h("th", null, "Start"), h("th", { class: "num" }, "Took"), h("th", null, "Result"), h("th", null, "Started by"))),
     h("tbody", null, runs.map((r) => {
       const lv = r.cls === "fail" ? "critical" : r.cls === "kill" ? "serious" : r.cls === "defer" ? "warning" : r.cls === "ok" ? "good" : "off";
-      return h("tr", null, h("td", null, dayClock(r.start, true)), h("td", { class: "num" }, dur(r.duration_ms)),
+      return h("tr", null, h("td", { class: "when" }, dayClock(r.start, true)), h("td", { class: "num" }, dur(r.duration_ms)),
         h("td", null, h("span", { class: "st", "data-h": lv }, icon(H_ICON[lv], { class: "fill" }),
           (RUN_WORD[r.cls] || r.cls) + (r.cls === "fail" ? ", exit " + r.code : ""))),
         h("td", { class: "wrap" }, [r.reason, r.detail].filter(Boolean).join(" · ")));
@@ -764,12 +773,13 @@ function tabPlist(body, x) {
 function tabAlerts(body, x) {
   body.append(sec("Banners from this job",
     x.banners.length ? h("table", { class: "mini" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Alert"))),
-      h("tbody", null, x.banners.map((b) => h("tr", null, h("td", null, dayClock(b.ts)),
-        h("td", { class: "wrap" }, h("b", { style: "color:var(--hud-text);font-weight:500" }, b.title), b.body ? " " + b.body : "")))))
+      h("tbody", null, x.banners.map((b) => h("tr", null, h("td", { class: "when" }, dayClock(b.ts)),
+        h("td", { class: "wrap" }, h("b", { style: "color:var(--hud-text);font-weight:500" }, b.title), b.body ? " " + b.body : "",
+          b.tapped ? h("span", { class: "tag", title: "You clicked this banner on the Mac." }, "opened") : null)))))
       : h("div", { class: "hint" }, "None on record for this job. A banner from before 2026-12-10 carries no job name, so most older banners count for no job.")));
   body.append(sec("Discord sends",
     x.sends.length ? h("table", { class: "mini" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Result"), h("th", null, "Text"))),
-      h("tbody", null, x.sends.map((s) => h("tr", null, h("td", null, dayClock(s.ts)), h("td", null, sendMark(s.action)),
+      h("tbody", null, x.sends.map((s) => h("tr", null, h("td", { class: "when" }, dayClock(s.ts)), h("td", null, sendMark(s.action)),
         h("td", { class: "wrap" }, s.text + (s.reason ? " (" + s.reason + ")" : ""))))))
       : h("div", { class: "hint" }, "None on record. The send ledger started on 2026-12-10.")));
 }
@@ -882,16 +892,18 @@ function renderDiscord() {
   // sources
   const body = h("tbody", null, d.sources.map((s) => h("tr", null,
     h("td", null, h("div", { class: "jrow" }, h("span", { class: "jname" }, s.name), h("span", { class: "tag" }, s.is_job ? s.kind : "not a job"))),
-    h("td", { class: "num" }, s.banners7 || ""), h("td", { class: "num" }, s.sent7 || ""), h("td", { class: "num" }, s.blocked7 || ""),
+    h("td", { class: "num" }, s.banners7 || ""), h("td", { class: "num" }, s.banners7 ? s.taps7 : ""),
+    h("td", { class: "num" }, s.sent7 || ""), h("td", { class: "num" }, s.blocked7 || ""),
     h("td", null, s.last ? dayClock(s.last) : ""),
     h("td", null, s.exempt ? h("span", { class: "hint", title: s.exempt }, "banner only") : sw(s.send, (e) => setSource(s.id, { send: e.target.checked }))),
     h("td", null, s.exempt ? "" : muteSelect(s.id, s)))));
   const addSel = h("select", { "aria-label": "Job to silence" }, h("option", { value: "" }, "another job ..."), d.jobs.map((j) => h("option", { value: j.id }, j.name)));
   const sources = h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Who sends"),
     h("div", { class: "hint" }, "One row for each job or sender with an alert in the last 7 days, or with a rule. The counts are for 7 days. " +
-      "A switch here stops the DM and keeps the banner. Stopped: held for quiet hours, muted, or switched off."),
+      "A switch here stops the DM and keeps the banner. Stopped: held for quiet hours, muted, or switched off. " +
+      "Opened: banners you clicked on the Mac. A banner you read and did not click is not in that count."),
     h("div", { class: "scroll" }, h("table", { class: "mini" },
-      h("thead", null, h("tr", null, h("th", null, "Source"), h("th", { class: "num" }, "Banners"), h("th", { class: "num" }, "DMs"),
+      h("thead", null, h("tr", null, h("th", null, "Source"), h("th", { class: "num" }, "Banners"), h("th", { class: "num" }, "Opened"), h("th", { class: "num" }, "DMs"),
         h("th", { class: "num" }, "Stopped"), h("th", null, "Last DM"), h("th", null, "Send"), h("th", null, "Mute"))), body)),
     h("div", { class: "row" }, h("span", { class: "hint" }, "Silence"), field(addSel, "max-width:260px"),
       btn("Turn its DMs off", "notifications_off", "quiet", () => { if (addSel.value) setSource(addSel.value, { send: false }); }))));
@@ -913,12 +925,12 @@ function renderDiscord() {
   const hist = h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Send history"),
     d.history.length ? h("div", { class: "scroll" }, h("table", { class: "mini" },
       h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Source"), h("th", null, "Result"), h("th", null, "Text"))),
-      h("tbody", null, d.history.map((r) => h("tr", null, h("td", null, dayClock(r.ts, true)), h("td", null, r.source), h("td", null, sendMark(r.action)),
+      h("tbody", null, d.history.map((r) => h("tr", null, h("td", { class: "when" }, dayClock(r.ts, true)), h("td", null, r.source), h("td", null, sendMark(r.action)),
         h("td", { class: "wrap" }, (r.count ? r.count + " alerts: " : "") + r.text + (r.reason ? " (" + r.reason + ")" : "")))))))
       : h("div", { class: "hint" }, "Nothing sent since the ledger started.")));
 
   const held = d.held.length ? h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Waiting for quiet hours to end"),
-    h("table", { class: "mini" }, h("tbody", null, d.held.map((r) => h("tr", null, h("td", null, dayClock(r.ts)), h("td", null, r.source), h("td", { class: "wrap" }, r.text))))))) : null;
+    h("table", { class: "mini" }, h("tbody", null, d.held.map((r) => h("tr", null, h("td", { class: "when" }, dayClock(r.ts)), h("td", null, r.source), h("td", { class: "wrap" }, r.text))))))) : null;
 
   fill(root, tiles, held, h("div", { class: "dcols" }, sources, side), hist);
   root.scrollTop = keep;

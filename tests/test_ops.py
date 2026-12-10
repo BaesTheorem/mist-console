@@ -115,7 +115,7 @@ def box(tmp_path):
     fake = Launchd()
     o = ops.Ops(harness=str(harness), data_dir=str(tmp_path / "data"), home=str(home), runner=fake,
                 policy_dir=str(tmp_path / "policy"), source_roots=[(str(harness), 4)],
-                sleep=lambda _s: None, trash=str(tmp_path / "trash"))
+                sleep=lambda _s: None, trash=str(tmp_path / "trash"), readonly=False)
 
     class Box:
         ops = o
@@ -143,6 +143,13 @@ def box(tmp_path):
         @staticmethod
         def installed(label):
             return agents / (label + ".plist")
+
+        @staticmethod
+        def aged(label, seconds=2 * 86400):
+            """Give the installed plist an old write time: the job was loaded long ago."""
+            then = time.time() - seconds
+            os.utime(agents / (label + ".plist"), (then, then))
+            o.forget()
 
         @staticmethod
         def source(label, folder="maintenance"):
@@ -285,6 +292,8 @@ def test_an_interval_job_is_late_only_after_enough_awake_time(box):
     box.job("com.exobrain.j")                               # every 1800 s
     now = time.time()
     stale = {"last": {"start": now - 3 * 3600, "cls": "ok"}}
+    assert judge(box, "com.exobrain.j", stale)[0] == "good"                    # the plist is new: the count starts there
+    box.aged("com.exobrain.j")
     health, why = judge(box, "com.exobrain.j", stale)
     assert health == "warning" and "No run for 3 h (expected every 30 min)" in why[0]["text"]
     assert judge(box, "com.exobrain.j", stale, wake_ago=600)[0] == "good"      # the Mac just woke
@@ -301,11 +310,31 @@ def test_a_calendar_job_that_did_not_run_at_its_slot_is_flagged(box):
                             ops.value_xml({"Hour": slot.hour, "Minute": slot.minute}))
     box.installed(label).write_text(text)
     box.source(label).write_text(text)
+    box.ops.forget()
+    assert judge(box, label, {"last": {"start": now - 30 * 3600, "cls": "ok"}})[0] == "good"   # installed after the slot
+    box.aged(label)
     health, why = judge(box, label, {"last": {"start": now - 30 * 3600, "cls": "ok"}})
     assert health == "warning" and "Missed the" in why[0]["text"]
     assert judge(box, label, {"last": {"start": now - 3500, "cls": "ok"}})[0] == "good"
     assert judge(box, label, {"last": {"start": now - 30 * 3600, "cls": "ok"}}, wake_ago=120)[0] == "good"
     assert judge(box, label, None, coverage_ago=600)[0] == "good"   # the slot is older than the data
+
+
+def test_a_run_that_does_not_end_is_flagged_when_its_log_is_silent(box):
+    label = box.job("com.exobrain.j")                       # every 1800 s
+    box.launchd.loaded[label] = 4242                        # a live process
+    box.aged(label)
+    now = time.time()
+    hung = {"last": {"start": now - 2 * 3600, "cls": "run"}}
+    health, why = judge(box, label, hung)
+    assert health == "warning" and "A run started 2 h ago and it is not complete (expected every 30 min)" in why[0]["text"]
+    assert judge(box, label, {"last": {"start": now - 3000, "cls": "run"}})[0] == "good"   # 50 min: in the limit
+    assert judge(box, label, hung, wake_ago=120)[0] == "good"                              # the Mac just woke
+    log = box.root / "home" / "Library" / "Logs" / (label + ".log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("still at work\n")                       # a write to the log is a sign of life
+    box.ops.forget()
+    assert judge(box, label, hung)[0] == "good"
 
 
 def test_a_missing_program_is_critical_and_a_dead_server_is_serious(box):
@@ -393,6 +422,19 @@ def test_delete_with_the_source_moves_a_watcher_folder_to_the_trash(box):
     assert box.ops.act(label, "delete", also_source=True)["ok"]
     assert not (box.root / "harness" / "watchers" / "shoe").exists()
     assert (box.root / "trash" / "shoe" / "config.json").exists() and label not in box.ops.inventory()
+
+
+def test_delete_keeps_both_copies_in_the_trash_when_they_go_in_the_same_second(box):
+    label = box.job("com.exobrain.j")
+    box.installed(label).write_text(box.text(label).replace("<integer>1800</integer>", "<integer>900</integer>"))
+    box.ops.forget()
+    mine, repo = box.installed(label).read_text(), box.source(label).read_text()
+    assert mine != repo                                       # the installed copy drifted from the source
+    (box.root / "trash").mkdir(exist_ok=True)
+    (box.root / "trash" / (label + ".plist")).write_text("an older delete")
+    assert box.ops.act(label, "delete", also_source=True)["ok"]
+    kept = sorted(f.read_text() for f in (box.root / "trash").iterdir())
+    assert kept == sorted(["an older delete", mine, repo])     # three files, none written over
 
 
 def test_a_job_that_is_not_ours_gets_no_plist_write_and_a_routine_stays_with_settings(box):
@@ -500,6 +542,35 @@ def test_the_discord_document_counts_sends_and_blocks_for_each_source(box, monke
     assert box.ops.discord_test()["ok"] and box.launchd.dm[-1][2] == "ops-dashboard-test"
 
 
+def test_a_tap_counts_only_for_the_banner_whose_id_the_notifier_logged(box, monkeypatch):
+    label = box.job("com.exobrain.loud")
+    now = time.time()
+    banners = box.root / "banners.jsonl"
+    banners.write_text("".join(json.dumps(r) + "\n" for r in [
+        {"ts": str(now - 300), "job": label, "title": "one", "nid": "1700000001-11-22"},
+        {"ts": str(now - 200), "job": label, "title": "two", "nid": "1700000002-11-22"},
+        {"ts": str(now - 100), "job": label, "title": "three"}]))
+    monkeypatch.setattr(box.ops, "banner_log", str(banners))
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 150))
+    log = box.root / "notifier.log"
+    log.write_text("".join("[%s] %s\n" % (stamp, line) for line in [
+        "response: com.apple.UNNotificationDefaultActionIdentifier",
+        "target: console:notif.1700000002-11-22",
+        "target: console:s12",                                      # a banner from a chat: no banner id
+        "target: https://example.com/notif.1700000001-11-22",       # some other link that an action opened
+        "post=1700000001-11-22 authorized (status 1)"]))            # a post is not a click
+    monkeypatch.setattr(box.ops, "notifier_log", str(log))
+    box.ops.forget()
+    row = next(r for r in box.ops.overview()["jobs"] if r["label"] == label)
+    assert (row["alerts7"], row["taps7"]) == (3, 1)
+    assert [b["tapped"] for b in box.ops.detail(label)["banners"]] == [False, True, False]   # newest first
+    src = {s["id"]: s for s in box.ops.discord()["sources"]}
+    assert (src[label]["banners7"], src[label]["taps7"]) == (3, 1)
+    monkeypatch.setattr(box.ops, "notifier_log", str(box.root / "absent.log"))
+    box.ops.forget()
+    assert next(r for r in box.ops.overview()["jobs"] if r["label"] == label)["taps7"] == 0   # no log: no taps, no error
+
+
 # ---- routes -------------------------------------------------------------------
 
 def test_the_routes_answer_json_and_turn_a_refusal_into_a_status(box):
@@ -519,3 +590,35 @@ def test_the_routes_answer_json_and_turn_a_refusal_into_a_status(box):
     assert r.get_json()["text"] == "Mon 09:00" and len(r.get_json()["upcoming"]) == 3
     assert c.post("/ops/api/discord/policy", json={"enabled": False}).get_json()["discord"]["enabled"] is False
     assert ops.DATA_DIR == os.path.dirname(box.ops.data)
+    # A form post (what another page can send with no preflight) reaches no action.
+    r = c.post("/ops/api/job/%s/action" % label, data='{"action": "run"}', content_type="text/plain")
+    assert r.status_code == 415
+    assert c.post("/ops/api/discord/test", data="", content_type="text/plain").status_code == 415
+
+
+def test_a_read_only_instance_reads_the_machine_and_refuses_each_change(box, monkeypatch):
+    label = box.job("com.exobrain.j")
+    before, sends = len(box.launchd.calls), len(box.launchd.dm)
+    box.ops.readonly = True
+    assert box.ops.overview()["jobs"][0]["label"] == label           # reads still work
+    assert box.ops.detail(label)["label"] == label
+    for change in (lambda: box.ops.act(label, "run"), lambda: box.ops.act(label, "delete", True),
+                   lambda: box.ops.save_plist(label, box.text(label)),
+                   lambda: box.ops.save_schedule(label, "interval", 600),
+                   lambda: box.ops.save_note(label, {"note": "x"}),
+                   lambda: box.ops.set_expiry(label, "2027-01-01"),
+                   lambda: box.ops.set_policy({"enabled": False}),
+                   lambda: box.ops.held_action("discard"), box.ops.discord_test):
+        with pytest.raises(ops.OpsError) as e:
+            change()
+        assert e.value.status == 403
+    assert box.installed(label).exists() and label in box.launchd.loaded
+    assert not os.path.exists(os.path.join(box.ops.policy_dir, "policy.json"))
+    changing = ("bootout", "bootstrap", "kickstart", "enable", "disable", "kill")
+    assert [c for c in box.launchd.calls[before:] if c[0] in changing] == []
+    assert len(box.launchd.dm) == sends                              # no call to discord-dm
+    # The environment switch is what tests/conftest.py sets for an app under test.
+    monkeypatch.setenv("MIST_OPS_READONLY", "1")
+    assert ops.Ops(harness=str(box.root), data_dir=str(box.root / "d2")).readonly is True
+    monkeypatch.delenv("MIST_OPS_READONLY")
+    assert ops.Ops(harness=str(box.root), data_dir=str(box.root / "d3")).readonly is False

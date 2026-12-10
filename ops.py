@@ -263,6 +263,23 @@ def next_fire(slots, now):
     return best
 
 
+def _free_name(folder, base):
+    """A path in `folder` that no file has: the name, then the name with the
+    time, then with a count. Two files of one name that go there in the same
+    second (the installed plist and its source) thus both stay."""
+    dst = os.path.join(folder, base)
+    if not os.path.lexists(dst):
+        return dst
+    stem, ext = os.path.splitext(base)
+    stamp = time.strftime("%Y-%m-%d %H.%M.%S")
+    n = 1
+    while True:
+        dst = os.path.join(folder, "%s %s%s%s" % (stem, stamp, "" if n == 1 else " %d" % n, ext))
+        if not os.path.lexists(dst):
+            return dst
+        n += 1
+
+
 def _span(n):
     """A duration in words: 900 -> '15 min'."""
     n = int(n)
@@ -565,6 +582,34 @@ def _jsonl(path, max_bytes=None):
     return rows
 
 
+TAP_LINE = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] target: console:notif\.([0-9A-Za-z._-]{4,80})\s*$")
+
+
+def read_taps(path, max_bytes=2_000_000):
+    """{nid: time} for each banner that someone opened on the Mac. MIST Notifier
+    writes a `target:` line only when it handles a click, and the click on a
+    banner from a headless sender has the target console:notif.<nid>. A click
+    on an action button that opens some other link, and a banner that was read
+    and not clicked, leave no nid: the count is a floor, not the full use."""
+    taps = {}
+    try:
+        with open(path, "rb") as f:
+            if os.fstat(f.fileno()).st_size > max_bytes:
+                f.seek(-max_bytes, os.SEEK_END)
+                f.readline()
+            for raw in f:
+                m = TAP_LINE.match(raw.decode("utf-8", "replace"))
+                if not m:
+                    continue
+                try:
+                    taps[m.group(2)] = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+                except (ValueError, OverflowError):
+                    continue
+    except OSError:
+        pass
+    return taps
+
+
 def _d(v):
     """`v` when it is a dict, else an empty dict."""
     return v if isinstance(v, dict) else {}
@@ -603,14 +648,19 @@ class OpsError(Exception):
 
 class Ops:
     def __init__(self, harness, data_dir, home=None, runner=None, policy_dir=None,
-                 source_roots=None, sleep=None, trash=None):
+                 source_roots=None, sleep=None, trash=None, readonly=None):
         self.home = home or HOME
+        # MIST_OPS_READONLY=1 (set by tests/conftest.py): this instance reads the
+        # machine and refuses each change. An app under test then cannot start,
+        # stop or edit a real launchd job, or write the real notify policy.
+        self.readonly = (os.environ.get("MIST_OPS_READONLY") == "1") if readonly is None else bool(readonly)
         self.harness = harness
         self.agents = os.path.join(self.home, "Library", "LaunchAgents")
         self.parked = os.path.join(self.agents, "disabled-jobs")
         self.data = os.path.join(data_dir, "ops")
         logs = os.path.join(self.home, "Library", "Logs", "exobrain")
         self.banner_log = os.path.join(logs, "notifications-history.jsonl")
+        self.notifier_log = os.path.join(logs, "mist-notifier.log")
         self.ledger_path = os.environ.get("DISCORD_DM_LEDGER") or os.path.join(logs, "discord-dm.jsonl")
         self.policy_dir = (policy_dir or os.environ.get("MIST_NOTIFY_POLICY_DIR")
                            or os.path.join(self.home, "Library", "Application Support", "exobrain",
@@ -626,6 +676,10 @@ class Ops:
         self._locks = {}
         self._guard = threading.Lock()
         self._last_ingest = 0.0
+
+    def _writable(self):
+        if self.readonly:
+            raise OpsError("This Console instance is read-only (MIST_OPS_READONLY). It makes no change.", 403)
 
     # -- primitives --
 
@@ -863,7 +917,8 @@ class Ops:
         def read():
             script = os.path.join(self.harness, "bin", "launchd-history")
             argv = ["/usr/bin/python3", script, "bins", "--hours", str(hours), "--bins", str(bins)]
-            if time.time() - self._last_ingest > 60:
+            # A read-only instance does not make the recorder write its store.
+            if not self.readonly and time.time() - self._last_ingest > 60:
                 argv.append("--ingest")
                 self._last_ingest = time.time()
             r = self._run(argv, timeout=40)
@@ -891,6 +946,9 @@ class Ops:
 
     def banners(self):
         return self._file_cached("banners", self.banner_log, lambda: _jsonl(self.banner_log))
+
+    def taps(self):
+        return self._file_cached("taps", self.notifier_log, lambda: read_taps(self.notifier_log))
 
     def ledger(self):
         return self._file_cached("ledger", self.ledger_path, lambda: _jsonl(self.ledger_path))
@@ -937,6 +995,7 @@ class Ops:
         return v
 
     def set_policy(self, patch):
+        self._writable()
         pol = self.policy()
         d = pol["discord"]
         if "enabled" in patch:
@@ -1038,6 +1097,10 @@ class Ops:
                     log_mtime = max(log_mtime, os.stat(p).st_mtime)
                 except OSError:
                     pass
+        try:
+            plist_mtime = os.stat(installed).st_mtime if installed else 0.0
+        except OSError:
+            plist_mtime = 0.0
         return {
             "label": label, "name": name, "owner": "ours" if ours else "third", "kind": kind,
             "state": state, "why": why, "pid": pid, "status": status, "loaded": is_loaded,
@@ -1047,7 +1110,7 @@ class Ops:
             "watcher": watcher,
             "_installed": installed, "_parked": parked, "_source": source, "_alts": alts,
             "_spec": spec, "_text": text, "_argv": argv, "_out": out_path, "_err": err_path,
-            "_log_mtime": log_mtime, "_disabled": label in disabled,
+            "_log_mtime": log_mtime, "_plist_mtime": plist_mtime, "_disabled": label in disabled,
         }
 
     def inventory(self):
@@ -1197,18 +1260,31 @@ class Ops:
         # Lateness. A timer does not advance in sleep, and a calendar slot that
         # falls in sleep fires at wake. Thus the reference time is never
         # earlier than the last wake, and a job gets its full interval again.
+        # An action from this page or a write of the installed plist starts
+        # the count again: a job that someone loaded after its slot did not
+        # miss that slot.
         evidence = max(_f(last.get("start")), job["_log_mtime"])
         awake = max(host.get("wake", 0), host.get("boot", 0))
-        if not running and sched["kind"] == "interval" and sched["seconds"]:
+        floor = max(acted, job.get("_plist_mtime") or 0.0)
+        if running and sched["kind"] == "interval" and sched["seconds"] and cls == "run":
+            # launchd starts no second copy, so a run that hangs stops the
+            # schedule while the job shows as alive. A write to the log counts
+            # as a sign of life.
+            n = sched["seconds"]
+            started = _f(last.get("start"))
+            if started and now - max(started, job["_log_mtime"], awake) > max(3 * n, n + 600):
+                add("warning", "A run started %s ago and it is not complete (expected every %s)."
+                    % (_span(int((now - started) // 60 * 60)), _span(n)))
+        elif not running and sched["kind"] == "interval" and sched["seconds"]:
             n = sched["seconds"]
             limit = max(2 * n, n + 600)
-            ref = max(evidence, awake, acted, coverage if not evidence else 0)
+            ref = max(evidence, awake, floor, coverage if not evidence else 0)
             if now - ref > limit:
                 seen = "No run for %s" % _span(int((now - evidence) // 60 * 60)) if evidence else "No run on record"
                 add("warning", "%s (expected every %s)." % (seen, _span(n)))
         elif not running and sched["kind"] == "calendar" and sched["slots"]:
             prev = prev_fire(sched["slots"], now)
-            if prev and prev >= max(coverage, acted) and now - max(prev, awake) > CAL_GRACE \
+            if prev and prev >= max(coverage, floor) and now - max(prev, awake) > CAL_GRACE \
                     and evidence < prev - 60:
                 add("warning", "Missed the %s slot: no run since then."
                     % datetime.fromtimestamp(prev).strftime("%a %H:%M"))
@@ -1275,14 +1351,17 @@ class Ops:
         acted = self._load("state.json")
         pol = self.policy()
         week = now - 7 * 86400
-        banners = {}
+        banners, tapped = {}, {}
         unattributed = 0
+        taps = self.taps()
         for row in self.banners():
             if _f(row.get("ts")) < week:
                 continue
             lab = self.attribute(row, labels)
             if lab:
                 banners[lab] = banners.get(lab, 0) + 1
+                if str(row.get("nid") or "") in taps:
+                    tapped[lab] = tapped.get(lab, 0) + 1
             else:
                 unattributed += 1
         sent, blocked = {}, {}
@@ -1327,7 +1406,7 @@ class Ops:
                 "last": {"start": last.get("start"), "end": last.get("end"), "cls": last.get("cls"),
                          "code": last.get("code"), "ms": last.get("duration_ms")} if last else None,
                 "last_ok": hist.get("last_ok"),
-                "alerts7": n_alerts, "loud": n_alerts >= LOUD_PER_WEEK,
+                "alerts7": n_alerts, "taps7": tapped.get(label, 0), "loud": n_alerts >= LOUD_PER_WEEK,
                 "dm": {"send": rule["send"], "mute_until": rule["mute_until"],
                        "sent7": sent.get(label, 0), "blocked7": blocked.get(label, 0),
                        "exempt": DISCORD_EXEMPT.get(label)},
@@ -1391,8 +1470,10 @@ class Ops:
             info["path"] = self.short(p)
             logs.append(info)
         banners = [r for r in self.banners() if self.attribute(r, labels) == label][-60:]
+        taps = self.taps()
         banners = [{"ts": _f(r.get("ts")), "title": str(r.get("title") or "")[:200],
-                    "body": str(r.get("body") or "")[:600], "discord": bool(r.get("discord"))}
+                    "body": str(r.get("body") or "")[:600], "discord": bool(r.get("discord")),
+                    "tapped": str(r.get("nid") or "") in taps}
                    for r in reversed(banners)]
         sends = [{"ts": _f(r.get("ts")), "action": str(r.get("action") or ""),
                   "chars": r.get("chars"), "text": str(r.get("text") or "")[:400],
@@ -1460,7 +1541,7 @@ class Ops:
 
         def slot(sid):
             return stats.setdefault(sid, {"sent7": 0, "blocked7": 0, "failed7": 0, "banners7": 0,
-                                          "sent24": 0, "last": 0.0})
+                                          "taps7": 0, "sent24": 0, "last": 0.0})
         for row in self.ledger():
             ts = _f(row.get("ts"))
             sid = row.get("source")
@@ -1477,6 +1558,7 @@ class Ops:
             elif act == "failed":
                 s["failed7"] += 1
         unattributed = {}
+        taps = self.taps()
         for row in self.banners():
             ts = _f(row.get("ts"))
             if ts < week:
@@ -1484,6 +1566,8 @@ class Ops:
             lab = self.attribute(row, labels)
             if lab:
                 slot(lab)["banners7"] += 1
+                if str(row.get("nid") or "") in taps:
+                    slot(lab)["taps7"] += 1
             else:
                 g = str(row.get("group") or "")
                 if g.startswith("perm-"):
@@ -1545,6 +1629,7 @@ class Ops:
         return r.returncode == 0, (tail[-1][:200] if tail else "")
 
     def held_action(self, action):
+        self._writable()
         if action == "send":
             ok, msg = self._dm(["--flush-now"])
         elif action == "discard":
@@ -1558,6 +1643,7 @@ class Ops:
         return {"ok": True, "message": msg}
 
     def discord_test(self):
+        self._writable()
         text = "Test from the MIST Console operations dashboard, %s." % time.strftime("%H:%M:%S")
         ok, msg = self._dm(["-"], source="ops-dashboard-test", text=text)
         self._cache.pop("ledger", None)
@@ -1608,16 +1694,13 @@ class Ops:
         """Move a file or a folder to the Trash and return where it went."""
         os.makedirs(self.trash_dir, exist_ok=True)
         base = os.path.basename(path.rstrip(os.sep))
-        dst = os.path.join(self.trash_dir, base)
-        if os.path.lexists(dst):
-            stem, ext = os.path.splitext(base)
-            dst = os.path.join(self.trash_dir, "%s %s%s" % (stem, time.strftime("%Y-%m-%d %H.%M.%S"), ext))
+        dst = _free_name(self.trash_dir, base)
         try:
             shutil.move(path, dst)
         except OSError:
             fallback = os.path.join(self.data, "removed")
             os.makedirs(fallback, exist_ok=True)
-            dst = os.path.join(fallback, "%s-%s" % (time.strftime("%Y%m%d-%H%M%S"), base))
+            dst = _free_name(fallback, base)
             shutil.move(path, dst)
         return dst
 
@@ -1634,6 +1717,7 @@ class Ops:
         return dst
 
     def act(self, label, action, also_source=False):
+        self._writable()
         job = self.find(label)
         if action not in ("run", "stop", "restart", "enable", "disable", "uninstall", "delete"):
             raise OpsError("Unknown action")
@@ -1784,6 +1868,7 @@ class Ops:
             raise OpsError("Settings > routines owns this job's plist")
 
     def save_plist(self, label, text):
+        self._writable()
         job = self.find(label)
         self._editable(job)
         self._lint_text(text, label)
@@ -1831,6 +1916,7 @@ class Ops:
         return {"ok": True, "text": text, "upcoming": upcoming, "slots": len(slots) if slots else 0}
 
     def save_schedule(self, label, kind, value):
+        self._writable()
         job = self.find(label)
         self._editable(job)
         if not job["_text"]:
@@ -1868,6 +1954,7 @@ class Ops:
         return {"ok": True, "message": msg}
 
     def save_note(self, label, patch):
+        self._writable()
         self.find(label)
         notes = self.notes()
         cur = dict(_d(notes.get(label)))
@@ -1895,6 +1982,7 @@ class Ops:
     def set_expiry(self, label, raw):
         """Set or clear a watcher's end date (config.json expires_utc). The
         watcher reads its config on each poll, so no reload is necessary."""
+        self._writable()
         job = self.find(label)
         w = job.get("watcher")
         if not w:
@@ -1936,6 +2024,10 @@ def register(app, ops):
         return run
 
     def body():
+        # A JSON body and nothing else: a form post from another page (which a
+        # browser sends with no preflight) thus never reaches an action.
+        if not request.is_json:
+            raise OpsError("The request must carry a JSON body.", 415)
         b = request.get_json(silent=True)
         return b if isinstance(b, dict) else {}
 
@@ -2002,4 +2094,5 @@ def register(app, ops):
     @app.route("/ops/api/discord/test", methods=["POST"])
     @guarded
     def discord_test():
+        body()
         return ops.discord_test()

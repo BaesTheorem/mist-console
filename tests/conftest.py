@@ -22,13 +22,21 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_DATA = os.path.realpath(os.path.join(REPO, "data"))
 
 os.environ["MIST_CONSOLE_DATA_DIR"] = tempfile.mkdtemp(prefix="mist-console-tests-")
+# The operations dashboard (ops.py) acts on launchd and on the notify policy of
+# the whole machine. An app imported by a test reads them and changes nothing.
+os.environ["MIST_OPS_READONLY"] = "1"
+os.environ["MIST_NOTIFY_POLICY_DIR"] = tempfile.mkdtemp(prefix="mist-console-tests-policy-")
 
 
 def pytest_collection_finish(session):  # noqa: ARG001
     """Stop before the first test if any module still points at live data."""
-    for name in ("bridge", "app", "remote", "share", "bookmarks", "embeds", "search"):
+    for name in ("bridge", "app", "remote", "share", "bookmarks", "embeds", "search", "ops"):
         mod = sys.modules.get(name)
         folder = getattr(mod, "DATA_DIR", None)
         if folder and os.path.realpath(folder) == LIVE_DATA:
             pytest.exit(f"{name}.DATA_DIR is the live data folder ({LIVE_DATA}); "
                         "no test may run on it", returncode=3)
+    app = sys.modules.get("app")
+    if app is not None and not getattr(getattr(app, "OPS", None), "readonly", True):
+        pytest.exit("app.OPS can change real launchd jobs; MIST_OPS_READONLY must be set "
+                    "before app is imported", returncode=3)

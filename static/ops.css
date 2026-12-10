@@ -169,14 +169,15 @@ button.tile:focus-visible { outline: none; background: var(--hud-arc); }
 button.tile.panel.hero { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--s2); align-items: center;
   padding: 8px var(--s2); }
 .hero .num { font-size: 48px; text-shadow: 0 0 22px rgba(79, 216, 255, .40); }
-.hero .ringbox { inline-size: 112px; block-size: 112px; }
+.hero .ringbox { inline-size: 112px; block-size: 112px; position: relative; }
+.hero .ringticks { position: absolute; inset: 0; inline-size: 112px; block-size: 112px; will-change: transform;
+  animation: turn 90s linear infinite; }
+.ringticks circle { fill: none; stroke: var(--hud-faint); stroke-width: 5; stroke-dasharray: 1 7.03; }
 .hero .ring { inline-size: 112px; block-size: 112px; display: block; }
 .ring circle { fill: none; }
 .ring .track { stroke: var(--hud-line); stroke-width: 7; }
 .ring .val { stroke: var(--hud-arc); stroke-width: 7; stroke-linecap: butt;
   transition: stroke-dashoffset .8s cubic-bezier(.2, .7, .2, 1); filter: drop-shadow(0 0 5px rgba(79, 216, 255, .65)); }
-.ring .ticks { stroke: var(--hud-faint); stroke-width: 5; stroke-dasharray: 1 7.03; transform-origin: 64px 64px;
-  animation: turn 90s linear infinite; }
 .ring .inner { stroke: var(--hud-line); stroke-width: 1; stroke-dasharray: 22 6; }
 .ring text { fill: var(--hud-text); font: 600 24px var(--ui); text-anchor: middle; }
 .ring text.unit { fill: var(--hud-dim); font: 600 8.5px var(--ui); letter-spacing: .16em; }
@@ -275,6 +276,7 @@ td.c-last b { font-weight: 600; color: var(--hud-text); }
 td.c-alerts { font: 600 12px var(--mono); text-align: right; }
 th.c-alerts { text-align: right; }
 td.c-alerts i { font-size: 15px; color: var(--st-warning); vertical-align: -3px; margin-right: 4px; }
+td.c-alerts .opened { display: block; font: 400 10.5px var(--ui); letter-spacing: .04em; color: var(--hud-faint); }
 td.c-dm i { font-size: 17px; color: var(--hud-dim); }
 td.c-dm i.off { color: var(--st-off); }
 td.c-act { text-align: right; padding-right: 8px; }
@@ -365,6 +367,7 @@ table.mini td { padding: 5px 8px; border-bottom: 1px solid rgba(28, 58, 79, .5);
 table.mini td.wrap { white-space: normal; word-break: break-word; font-family: var(--ui); font-size: 12.5px;
   color: var(--hud-dim); }
 table.mini td.num, table.mini th.num { text-align: right; }
+table.mini td.when { white-space: nowrap; }
 .d-none { display: grid; place-items: center; text-align: center; color: var(--hud-dim); padding: var(--s4);
   grid-row: 1 / -1; }
 .d-none i { font-size: 44px; color: var(--hud-line); display: block; margin: 0 auto var(--s1); }
@@ -396,6 +399,9 @@ dialog#confirm h5 { font: 600 16px var(--ui); letter-spacing: .08em; text-transf
 #confirmBody { font-size: 13.5px; color: var(--hud-dim); display: grid; gap: var(--s1); margin-bottom: var(--s2); }
 #confirmBody code { font: 400 12px var(--mono); color: var(--hud-text); word-break: break-all; }
 dialog#confirm nav { margin-top: var(--s2); }
+/* Beer keeps a checkbox label on one line. A path in the label must wrap. */
+#confirmCheckWrap { white-space: normal; align-items: flex-start; max-inline-size: 100%; }
+#confirmCheckWrap > span { display: block; min-inline-size: 0; overflow-wrap: anywhere; color: var(--hud-text); }
 dialog#confirm button { font: 600 11px var(--ui); letter-spacing: .14em; text-transform: uppercase; }
 dialog#confirm button.danger { background: var(--st-critical); color: #fff; }
 #toast { background: #102033; color: var(--hud-text); border: 1px solid var(--hud-arc); font-size: 13px; z-index: 300; }
@@ -410,22 +416,24 @@ dialog#confirm button.danger { background: var(--st-critical); color: #fff; }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ring .ticks { animation: none; }
+  .hero .ringticks { animation: none; }
   .ring .val { transition: none; }
 }
 
 /* ---- the table drops columns as its panel narrows (not on a phone, where
    each row is a card) ---- */
 @media (min-width: 761px) {
-  @container list (max-width: 1240px) { #jobs .c-next { display: none; } }
-  @container list (max-width: 1100px) { #jobs .c-sched { display: none; } }
-  @container list (max-width: 900px) { #jobs :is(.c-alerts, .c-dm) { display: none; } #jobs .c-strip { width: 172px; } }
-  @container list (max-width: 640px) { #jobs .c-act { display: none; } #jobs .c-strip { width: 124px; } #jobs .c-last { width: 128px; } }
+  /* each step keeps 340px or more for the job name */
+  @container list (max-width: 1348px) { #jobs .c-next { display: none; } }
+  @container list (max-width: 1244px) { #jobs .c-sched { display: none; } }
+  @container list (max-width: 1060px) { #jobs :is(.c-alerts, .c-dm) { display: none; } #jobs .c-strip { width: 172px; } }
+  @container list (max-width: 828px) { #jobs .c-strip { width: 124px; } #jobs .c-last { width: 128px; } }
+  @container list (max-width: 640px) { #jobs .c-act { display: none; } }
 }
 
 /* ---- narrower desktop ---- */
 @media (max-width: 1280px) {
-  #kpis { grid-template-columns: 280px repeat(3, minmax(0, 1fr)); }
+  #kpis { grid-template-columns: 300px repeat(3, minmax(0, 1fr)); }
   #kpis .tile.wide-only { display: none; }
   #deck { grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); }
 }

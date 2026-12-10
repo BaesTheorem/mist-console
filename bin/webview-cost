@@ -20,14 +20,18 @@ Two things make the number valid:
   the page, so the probe cannot change server state (/active-chat, /last-chat).
 
 Compare against a page without the feature: the difference is the feature's cost.
+
+The window is borderless and sits left of every display. The script stops if
+any part of it is on a screen (see park()).
 """
 import json
+import pathlib
 import subprocess
 import sys
 import time
 
-from AppKit import NSApplication, NSApplicationActivationPolicyProhibited, NSWindow
-from Foundation import NSURL, NSDate, NSMakeRect, NSRunLoop, NSURLRequest
+from AppKit import NSApplication, NSApplicationActivationPolicyProhibited, NSScreen, NSWindow
+from Foundation import NSURL, NSDate, NSIntersectsRect, NSMakeRect, NSRunLoop, NSURLRequest
 from WebKit import WKUserScript, WKWebView, WKWebViewConfiguration
 
 PAGE = sys.argv[1]
@@ -79,10 +83,26 @@ cfg = WKWebViewConfiguration.alloc().init()
 remote = "://" in PAGE
 if remote:
     cfg.userContentController().addUserScript_(WKUserScript.alloc().initWithSource_injectionTime_forMainFrameOnly_(GUARD, 0, False))
-win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-4000, 0, W, H), 1 | 2 | 8, 2, False)
+def park(win, w, h):
+    """Put the window left of every display, and stop if any part of it shows.
+    macOS moves a TITLED window back until part of it is on a screen: 40 px of
+    it at the usual sizes, and the whole window, at x=0, when it is as tall as
+    the display (it covered the screen on 2026-12-10). A borderless window
+    stays where it is put, so this window has no title bar."""
+    left = min([s.frame().origin.x for s in NSScreen.screens()] or [0])
+    win.setFrame_display_(NSMakeRect(left - w - 2000, 0, w, h), True)
+    if any(NSIntersectsRect(win.frame(), s.frame()) for s in NSScreen.screens()):
+        win.orderOut_(None)
+        sys.exit("%s: macOS put the window on a screen, so it is closed and nothing was drawn. "
+                 "Correct park() before the next run." % pathlib.Path(sys.argv[0]).name)
+
+
+win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-9000, 0, W, H), 0, 2, False)
 wv = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, W, H), cfg)
 win.setContentView_(wv)
+park(win, W, H)
 win.orderBack_(None)
+park(win, W, H)       # the move happens when the window goes on the list: check before the page loads
 try:
     wv._setWindowOcclusionDetectionEnabled_(False)
 except Exception as e:  # noqa: BLE001  the switch is private API; report its absence, the fps line shows the effect

@@ -11,8 +11,9 @@ system WKWebView (the desktop app's real engine; Playwright's WebKit is not).
 ZOOM defaults to the value in data/textsize.json. JS, if given, runs once
 after load (inject a busy status, a long badge, whatever the bug needs);
 CONSOLE_SNAP_SETTLE=<seconds> is how long the page then gets to settle.
-SELECTOR defaults to #topbar. Renders off screen, no focus steal; the window
-sits at x=-4000 with a Prohibited activation policy.
+SELECTOR defaults to #topbar. Renders off screen, no focus steal: the window
+is borderless, sits left of every display, and the app has a Prohibited
+activation policy. The script stops if any part of the window is on a screen.
 
 CONSOLE_SNAP_URL names another page (a test instance on :5099, or a page of
 its own such as /ops.html); CONSOLE_SNAP_HEIGHT sets the window height, which
@@ -26,8 +27,8 @@ layout settles. Its value prints as one line, so a layout bug can be measured
 (a computed style, a bounding box) and not only seen.
 """
 import os, sys, json, pathlib
-from Foundation import NSURL, NSURLRequest, NSRunLoop, NSDate, NSMakeRect
-from AppKit import NSApplication, NSWindow, NSBitmapImageRep, NSPNGFileType, NSApplicationActivationPolicyProhibited
+from Foundation import NSURL, NSURLRequest, NSRunLoop, NSDate, NSMakeRect, NSIntersectsRect
+from AppKit import NSApplication, NSWindow, NSScreen, NSBitmapImageRep, NSPNGFileType, NSApplicationActivationPolicyProhibited
 from WebKit import WKWebView, WKWebViewConfiguration, WKSnapshotConfiguration
 
 URL = os.environ.get("CONSOLE_SNAP_URL") or "http://127.0.0.1:5014/"
@@ -69,15 +70,30 @@ def snap(wv, rect, path, scale=2):
     rep = NSBitmapImageRep.imageRepWithData_(tiff)
     rep.representationUsingType_properties_(NSPNGFileType, None).writeToFile_atomically_(path, True)
 
-win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-4000, 0, WIDTHS[0], HEIGHT), 1 | 2 | 8, 2, False)
+def park(win, w, h):
+    """Put the window left of every display, and stop if any part of it shows.
+    macOS moves a TITLED window back until part of it is on a screen: 40 px of
+    it at the usual sizes, and the whole window, at x=0, when it is as tall as
+    the display (it covered the screen on 2026-12-10). A borderless window
+    stays where it is put, so this window has no title bar."""
+    left = min([s.frame().origin.x for s in NSScreen.screens()] or [0])
+    win.setFrame_display_(NSMakeRect(left - w - 2000, 0, w, h), True)
+    if any(NSIntersectsRect(win.frame(), s.frame()) for s in NSScreen.screens()):
+        win.orderOut_(None)
+        sys.exit("%s: macOS put the window on a screen, so it is closed and nothing was drawn. "
+                 "Correct park() before the next run." % pathlib.Path(sys.argv[0]).name)
+
+win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-9000, 0, WIDTHS[0], HEIGHT), 0, 2, False)
 wv = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, WIDTHS[0], HEIGHT), WKWebViewConfiguration.alloc().init())
 win.setContentView_(wv)
+park(win, WIDTHS[0], HEIGHT)
 # The window is off screen, so WebKit counts the page as hidden: no animation
 # frame fires and a CSS animation stays on its first frame. With the occlusion
 # check off the page runs as a visible one, and the window still shows nowhere.
 try: wv._setWindowOcclusionDetectionEnabled_(False)
 except Exception as e: print("note: occlusion detection stays on:", e)
 win.orderBack_(None)
+park(win, WIDTHS[0], HEIGHT)      # the move happens when the window goes on the list: check before the page loads
 wv.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(URL)))
 pump(4)
 js(wv, f"document.documentElement.style.zoom='{ZOOM}'")
@@ -86,7 +102,7 @@ if len(sys.argv) > 4 and sys.argv[4]:
     # CONSOLE_SNAP_SETTLE (seconds) gives a chat switch or replay time to land
     js(wv, sys.argv[4]); pump(float(os.environ.get("CONSOLE_SNAP_SETTLE", "0.5")))
 for w in WIDTHS:
-    win.setFrame_display_(NSMakeRect(-4000, 0, w, HEIGHT), True)
+    park(win, w, HEIGHT)
     wv.setFrame_(NSMakeRect(0, 0, w, HEIGHT))
     pump(1.2)
     info = js(wv, "(function(){const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();"
