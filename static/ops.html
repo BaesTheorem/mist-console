@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Operations</title>
+<!-- The operations dashboard: every launchd job and the Discord alert policy.
+     Design rules: ../DESIGN.md. Data: /ops/api/* (ops.py). -->
+<link rel="stylesheet" href="md-tokens.css">
+<link rel="stylesheet" href="vendor/beer.min.css">
+<link rel="stylesheet" href="vendor/uPlot.min.css">
+<link rel="stylesheet" href="ops.css">
+</head>
+<body class="dark">
+
+<header id="bar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <polygon points="16,2 29,9.5 29,22.5 16,30 3,22.5 3,9.5" />
+      <circle cx="16" cy="16" r="5.5" />
+      <path d="M16 2v8.5M16 21.5V30M3 9.5l7.8 4.2M21.2 18.3L29 22.5M29 9.5l-7.8 4.2M10.8 18.3L3 22.5" />
+    </svg>
+    <span>Operations</span>
+  </div>
+  <nav class="tabs" id="views" role="tablist">
+    <a data-view="jobs" class="active" role="tab" tabindex="0"><i>dns</i><span>Jobs</span></a>
+    <a data-view="discord" role="tab" tabindex="0"><i>forum</i><span>Discord</span></a>
+  </nav>
+  <div class="grow"></div>
+  <div id="live" title="When the data on this page was read"><span class="dot"></span><span id="liveText">connecting</span></div>
+  <button class="circle transparent" id="refresh" title="Read everything again"><i>refresh</i></button>
+  <button class="circle transparent" id="close" title="Close the dashboard (Esc)"><i>close</i></button>
+</header>
+
+<main id="jobsView">
+  <section id="kpis" aria-label="Summary"></section>
+  <section id="filters" aria-label="Filters">
+    <div id="lanes" class="lanes" role="toolbar"></div>
+    <div class="grow"></div>
+    <div class="field small border suffix hf" id="kindField">
+      <select id="kind" aria-label="Kind of job">
+        <option value="">All kinds</option>
+        <option value="watcher">Watchers</option>
+        <option value="task">Tasks</option>
+        <option value="server">Servers</option>
+        <option value="routine">Routines</option>
+        <option value="third">Not ours</option>
+      </select>
+      <i>arrow_drop_down</i>
+    </div>
+    <div class="field small border prefix hf" id="searchField">
+      <i>search</i>
+      <input id="q" type="search" placeholder="Find a job  /" autocomplete="off" spellcheck="false" aria-label="Find a job">
+    </div>
+    <nav class="group seg" id="window" aria-label="History window">
+      <button data-w="24h" class="small border on">24 h</button>
+      <button data-w="7d" class="small border">7 d</button>
+    </nav>
+  </section>
+  <section id="deck">
+    <div class="panel" id="listPanel">
+      <div id="tableWrap">
+        <table id="jobs">
+          <thead>
+            <tr>
+              <th data-sort="health" class="c-st">Status</th>
+              <th data-sort="name" class="c-job">Job</th>
+              <th data-sort="sched" class="c-sched">Schedule</th>
+              <th data-sort="last" class="c-last">Last run</th>
+              <th data-sort="next" class="c-next">Next</th>
+              <th class="c-strip"><span id="stripHead">Runs, last 24 h</span></th>
+              <th data-sort="alerts" class="c-alerts" title="Banners this job raised in the last 7 days">Alerts 7 d</th>
+              <th class="c-dm" title="Does this job's alert go to Discord">DM</th>
+              <th class="c-act"></th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div id="empty" hidden></div>
+      </div>
+      <div id="legend"></div>
+    </div>
+    <aside class="panel" id="detail" aria-label="Job detail"></aside>
+  </section>
+</main>
+
+<main id="discordView" hidden></main>
+
+<dialog id="confirm" class="modal">
+  <h5 id="confirmTitle"></h5>
+  <div id="confirmBody"></div>
+  <label class="checkbox" id="confirmCheckWrap" hidden>
+    <input type="checkbox" id="confirmCheck"><span id="confirmCheckText"></span>
+  </label>
+  <nav class="right-align">
+    <button class="border" id="confirmNo">Cancel</button>
+    <button id="confirmYes">OK</button>
+  </nav>
+</dialog>
+
+<div class="snackbar" id="toast"><i id="toastIcon">info</i><span id="toastText"></span></div>
+<div id="tip" hidden></div>
+
+<script src="vendor/uPlot.iife.min.js"></script>
+<script src="ops.js"></script>
+</body>
+</html>

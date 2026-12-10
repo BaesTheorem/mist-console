@@ -13,12 +13,25 @@ after load (inject a busy status, a long badge, whatever the bug needs);
 CONSOLE_SNAP_SETTLE=<seconds> is how long the page then gets to settle.
 SELECTOR defaults to #topbar. Renders off screen, no focus steal; the window
 sits at x=-4000 with a Prohibited activation policy.
+
+CONSOLE_SNAP_URL names another page (a test instance on :5099, or a page of
+its own such as /ops.html); CONSOLE_SNAP_HEIGHT sets the window height, which
+is 500 by default. Example, the operations dashboard at two widths:
+
+    CONSOLE_SNAP_URL=http://127.0.0.1:5099/ops.html CONSOLE_SNAP_HEIGHT=900 \\
+        bin/console-snap OUTDIR 1440,390 1 "" body
+
+CONSOLE_SNAP_EVAL is a JS expression that runs at each width, after the
+layout settles. Its value prints as one line, so a layout bug can be measured
+(a computed style, a bounding box) and not only seen.
 """
 import os, sys, json, pathlib
 from Foundation import NSURL, NSURLRequest, NSRunLoop, NSDate, NSMakeRect
 from AppKit import NSApplication, NSWindow, NSBitmapImageRep, NSPNGFileType, NSApplicationActivationPolicyProhibited
 from WebKit import WKWebView, WKWebViewConfiguration, WKSnapshotConfiguration
 
+URL = os.environ.get("CONSOLE_SNAP_URL") or "http://127.0.0.1:5014/"
+HEIGHT = int(os.environ.get("CONSOLE_SNAP_HEIGHT") or 500)
 OUT = sys.argv[1]
 WIDTHS = [int(w) for w in sys.argv[2].split(",")]
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -27,6 +40,7 @@ def _zoom():
     except Exception: return 1.0
 ZOOM = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else _zoom()
 SEL = sys.argv[5] if len(sys.argv) > 5 else "#topbar"
+EVAL = os.environ.get("CONSOLE_SNAP_EVAL")
 
 app = NSApplication.sharedApplication()
 app.setActivationPolicy_(NSApplicationActivationPolicyProhibited)
@@ -55,24 +69,30 @@ def snap(wv, rect, path, scale=2):
     rep = NSBitmapImageRep.imageRepWithData_(tiff)
     rep.representationUsingType_properties_(NSPNGFileType, None).writeToFile_atomically_(path, True)
 
-win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-4000, 0, WIDTHS[0], 500), 1 | 2 | 8, 2, False)
-wv = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, WIDTHS[0], 500), WKWebViewConfiguration.alloc().init())
+win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(NSMakeRect(-4000, 0, WIDTHS[0], HEIGHT), 1 | 2 | 8, 2, False)
+wv = WKWebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, WIDTHS[0], HEIGHT), WKWebViewConfiguration.alloc().init())
 win.setContentView_(wv)
+# The window is off screen, so WebKit counts the page as hidden: no animation
+# frame fires and a CSS animation stays on its first frame. With the occlusion
+# check off the page runs as a visible one, and the window still shows nowhere.
+try: wv._setWindowOcclusionDetectionEnabled_(False)
+except Exception as e: print("note: occlusion detection stays on:", e)
 win.orderBack_(None)
-wv.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_("http://127.0.0.1:5014/")))
+wv.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(URL)))
 pump(4)
 js(wv, f"document.documentElement.style.zoom='{ZOOM}'")
 pump(1.5)
-if len(sys.argv) > 4:
+if len(sys.argv) > 4 and sys.argv[4]:
     # CONSOLE_SNAP_SETTLE (seconds) gives a chat switch or replay time to land
     js(wv, sys.argv[4]); pump(float(os.environ.get("CONSOLE_SNAP_SETTLE", "0.5")))
 for w in WIDTHS:
-    win.setFrame_display_(NSMakeRect(-4000, 0, w, 500), True)
-    wv.setFrame_(NSMakeRect(0, 0, w, 500))
+    win.setFrame_display_(NSMakeRect(-4000, 0, w, HEIGHT), True)
+    wv.setFrame_(NSMakeRect(0, 0, w, HEIGHT))
     pump(1.2)
     info = js(wv, "(function(){const e=document.querySelector(%s);if(!e)return null;const r=e.getBoundingClientRect();"
       "return JSON.stringify({cls:e.className,x:r.left,y:r.top,w:r.width,h:r.height,"
       "over:[...e.querySelectorAll('*')].filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.id||n.className).slice(0,5)})})()" % json.dumps(SEL))
+    if EVAL: print(f"--- width {w}: eval = {js(wv, EVAL)}")
     if not info: print(f"--- width {w}: no element matches {SEL}"); continue
     d = json.loads(info)
     print(f"--- width {w}: class='{d['cls']}' box={d['w']:.0f}x{d['h']:.0f} overflowing={d['over']}")
