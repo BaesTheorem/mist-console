@@ -18,6 +18,19 @@
   `ThreeMFLoader`, `OBJLoader` and `GLTFLoader` attached. `../model.js` loads it
   lazily the first time a chat embeds a 3D model (`![name](/abs/part.stl)`).
 
+- `beer.min.css`: [Beer CSS](https://github.com/beercss/beercss) 5.0.3, MIT
+  (`beer.LICENSE`). The Material Design 3 component classes of the operations
+  dashboard (`../ops.html`): fields, switches, chips, tabs, buttons, tables and
+  the dialog. One change from upstream: the four `@font-face` rules are removed,
+  because they load the icon font from jsDelivr and the Console serves its own
+  subset. `../ops.css` sets the role variables from the tokens in `DESIGN.md`.
+- `uPlot.iife.min.js`, `uPlot.min.css`: [uPlot](https://github.com/leeoniya/uPlot)
+  1.6.32, MIT (`uPlot.LICENSE`), unmodified. Draws the run-duration chart and the
+  Discord chart of the dashboard.
+- `MaterialSymbolsSharp.subset.woff`, `MaterialSymbolsSharp.fill.woff`: the
+  icons the pages use, cut from the full font by `bin/subset-icons`. Run it after
+  a new icon name. `--check` confirms that the subset covers each name in use.
+
 ## Rebuilding three.js
 
 ```bash

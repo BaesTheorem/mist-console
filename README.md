@@ -316,6 +316,94 @@ caller's main executable against its bundle record, and the Console's
 script→python launch chain can never pass (UNErrorDomain Code=1). Details and
 the other macOS 26 landmines live in the harness `mist-notifier/README.md`.
 
+## Operations dashboard (launchd jobs and Discord alerts)
+
+A full-screen layer that shows, edits and controls each launchd job on the Mac and each Discord alert rule. Three controls open it: the monitor button in the top bar, **Settings > operations**, and **Ops** in the phone drawer. Esc or the close button goes back to the chat. On 2026-12-10 it replaced the watchers section of Settings, which showed only the jobs of the harness `watchers/` folder.
+
+The page is `static/ops.html` (with `ops.css` and `ops.js`) in an iframe. The engine is `ops.py`: one `Ops` class and the routes under `/ops/api/`. The look is locked in [`DESIGN.md`](DESIGN.md). A link can open a view: `/ops.html?view=discord`, `?lane=all`, `?win=7d`, or `?job=<label>&tab=runs|log|plist|alerts`.
+
+**What it reads.** The engine keeps no state of its own about a job. Each document comes from these sources:
+
+- `launchctl list` and `launchctl print-disabled`
+- each plist in `~/Library/LaunchAgents` and in its `disabled-jobs/` folder
+- the source plists in the harness and in each `~/Documents` project
+- the write time of each log file
+- the run store of the harness `bin/launchd-history` (launchd keeps no run history, so `com.exobrain.ops-tick` records it every 15 minutes)
+- `notifications-history.jsonl` for banners, and `mist-notifier.log` for the banners that were clicked
+- the Discord ledger and the policy file of the harness `bin/discord-dm`
+
+**Jobs view.** Six tiles, then the lanes: Attention (the default), Loud (25 or more banners in 7 days), Rules, Healthy, Off, All. A row shows these items:
+
+- the state and the reason for it
+- the schedule, the last run and the next run
+- a strip of the runs in the last 24 hours or 7 days
+- the banners in 7 days, with the count that was opened
+- the Discord switch
+
+`/` searches, `j` and `k` move, and Enter opens the detail pane. The pane has five tabs:
+
+- Overview: reasons, schedule editor, Discord switch and mute, house rules, notes
+- Runs: a duration chart and a table
+- Log: the tail of the log file
+- Plist: the raw text, with edit
+- Alerts: banners and Discord sends
+
+**What puts a job in Attention.**
+
+| Level | Condition |
+| --- | --- |
+| critical | launchd cannot read the plist, or a program in its arguments does not exist |
+| serious | the last run failed, launchd could not set the job up (exit 78), or a KeepAlive job has no process |
+| serious | a KeepAlive job with 6 or more runs in 24 hours, 3 or more of them failed |
+| serious | an output file from the notes that does not exist |
+| warning | the last run was killed |
+| warning | 3 deferrals in a row (exit 75) |
+| warning | 3 or more failed runs in 24 hours that are 20% or more of the runs |
+| warning | no run for longer than `max(2 x interval, interval + 10 min)`, or a calendar slot with no run 10 minutes later |
+| warning | a run that is not complete after `max(3 x interval, interval + 10 min)`, with no write to its log |
+| warning | an output file older than the limit in the notes |
+| warning | an expired watcher that is still installed |
+| warning | a job that is installed, not disabled and not loaded |
+
+Sleep does not make a job late. The count starts again at the last wake, at an action from this page, and at a write of the installed plist.
+
+**House rules (the Rules lane).** A job is in this lane when one of these conditions is true:
+
+- no `mist-launch` launcher, or no `AssociatedBundleIdentifiers` entry
+- a symlink in LaunchAgents
+- no source in a repo, or an installed copy that differs from its source
+- no log path, a log in `/tmp`, or a log in `~/Documents` with no launcher
+- `KeepAlive` with no reason on record
+
+**Actions.** Run now, restart, stop, enable, disable, uninstall, delete, schedule edit, raw plist edit, and the end date of a watcher. Enable installs a real copy when the job has only a source. The engine holds these rules:
+
+- A job of another vendor gets run now, stop, restart, enable and disable only.
+- A routine gets run now, stop and restart. Its schedule, its plist and its removal stay with Settings > routines.
+- A plist write goes to a temporary file and then a rename. It writes the installed copy and the source, and it keeps the previous version in `data/ops/backups/<label>/`.
+- The new text must pass `plutil -lint`, and then launchd loads the job again. If launchd refuses the new plist, the previous version goes back.
+- A schedule edit changes only `StartInterval` or `StartCalendarInterval` and keeps the comments in the file.
+- Uninstall and delete move files to the Trash. Nothing is removed for good.
+- Each action is one line in `data/ops/actions.jsonl`.
+
+**Discord view.** The primary switch, quiet hours, the held queue (send now or discard), a test DM, and one row for each source. A source row shows banners, opened, DMs, stopped, last DM, a switch and a mute. The switches write `~/Library/Application Support/exobrain/notify-policy/policy.json`. The harness `bin/discord-dm` reads that file before each send, so a switch stops the DM and keeps the banner. Each decision is a line in `~/Library/Logs/exobrain/discord-dm.jsonl`.
+
+**Safety.** The request guard of the Console covers the page and its routes. A POST must carry a JSON body (415 if not), so a form on another page cannot reach an action. Text from a log, a plist, a banner or Discord goes into the page with `textContent`. With `MIST_OPS_READONLY=1` the engine reads the machine and refuses each change. The test suite sets that variable, and `tests/conftest.py` stops the run if the engine is not read-only.
+
+**Limits.**
+
+- The gate covers the DMs that go through `bin/discord-dm`. A Cloudflare Worker and a channel post from `discord/discord-send.py` do not go through it.
+- A banner from before 2026-12-10 has no job name, so most older banners count for no job.
+- "Opened" counts a click on a Mac banner from a job. A banner that was read and not clicked is not in that count, and a DM read on the phone is not in it.
+
+**Checks.** `tests/test_ops.py` has 28 tests, all against a fake launchd in a temporary home. On 2026-12-10 four throwaway jobs on the real launchd confirmed the page:
+
+- A job that exits 3 showed serious.
+- A run that hangs showed good at 8 minutes and a warning at 15 minutes. Its limit was 11 minutes.
+- A job that launchd held back showed the same two results at the same times.
+- The installed and loaded counts were equal to the counts from `plutil` and `launchctl`.
+- Each action (enable, run, schedule edit, plist edit, disable, uninstall, delete) was checked with `launchctl` after the call.
+- For Discord, the channel history of Discord's API did not contain the DM of a source that was off, of a muted source, or of a held DM. It contained the DM of an open source.
+
 ## Inline media (versioned embeds)
 
 A reply embeds a local file as `![alt](/abs/path.png)`. A `.pdf` embed renders in the WebView's own PDF viewer inside the bubble, with the attachment card under it as the caption and save button; the page loads it through
@@ -688,6 +776,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Resets (the plan's /limit-reset grants, with Use now) | **Resets · N** chip in the top bar, only while a grant is held; click for the card | chat-details sheet, **Resets** row, same card |
 | Running now (fleet: open turns, background agents/shells/monitors in every chat, headless routines) | **N running** chip in the top bar, only while something runs; click for the card, a row opens its chat, a task has a stop button | chat-details sheet, **Running** row, same card at full width |
 | Stale live numbers (freshness rule) | a badge past its age limit dims, gets a dashed border and shows its age (`· 3h old`) | same on the 7-day meter in the chat-details sheet (it reads the badge text) |
+| Operations dashboard (launchd jobs, Discord alerts) | top-bar button, or Settings > operations. A table with a detail pane on the right. Keys: `/`, `j`, `k`, Enter and Esc | drawer footer, **Ops**. One column: the tiles are two for each row, and each job is a card (state, last run, name and reason, run strip, schedule, banners). A tap opens the detail as a full-screen sheet with each action. The next-run, Discord and run-now columns are not in the card. In the Discord view each source is a card too: the name and the switch, the counts with their labels, then the mute control |
 | Chat streams | every visited chat keeps its stream open, so the rail sees a turn another client starts | the active chat and busy chats stream; an idle chat closes its stream a few seconds after you leave it (six-connection limit) and resumes on return, so its rail dot does not show a turn started elsewhere until you open it |
 
 ## Archive tier (data/ growth)
@@ -704,9 +793,17 @@ Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-min
 
 ## Tests
 
-`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (174 tests, approximately 12 s).
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (202 tests, approximately 7 s).
 
 `tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
+
+### Page checks with no window on the screen
+
+`bin/console-snap` takes a picture of a page region in the system WKWebView at one or more widths. It can also print a measured value (`CONSOLE_SNAP_EVAL`). `bin/webview-cost` measures the CPU a page uses while it animates.
+
+The two scripts draw in a window with no title bar, left of every display. They stop if any part of that window is on a screen. Do not give that window a title bar. macOS moves a titled window back until part of it shows, and a titled window as tall as the display lands on the display at full size. That behavior was found on 2026-12-10, when test pages covered the screen.
+
+The page in that window counts as visible only because the scripts turn the occlusion check off. Without that switch, no animation frame runs, and a CSS animation stays on its first frame.
 
 ## Dependencies
 

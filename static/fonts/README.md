@@ -19,6 +19,15 @@ about 1 MB for the whole set.
 | Yeseva One | `yesevaone` | Heavy nouveau display with curved terminals. |
 | Berkshire Swash | `berkshireswash` | Nouveau script, signage flavor. Display only. |
 
+Two more families are here for the operations dashboard and are not in the
+font picker. `ops.css` loads them with its own `@font-face` rules (latin subset
+only), and `DESIGN.md` at the repo root says where each one goes.
+
+| Family | Slug | Use |
+| --- | --- | --- |
+| Chakra Petch | `chakrapetch` | UI text, captions and buttons of the dashboard (400, 500, 600, 700). |
+| JetBrains Mono | `jetbrainsmono` | Labels, numbers, times, paths and logs of the dashboard (400, 600). |
+
 To add another: append it to `FAMILIES` in the fetch step (the picker reads
 `FONTS` in `app.js`; `fonts.css` is what actually loads the file), pull the
 matching `OFL.txt`, and add a row here.
