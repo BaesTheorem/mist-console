@@ -1549,7 +1549,10 @@ def set_model(sid):
     model = (request.get_json(silent=True) or {}).get("model", "")
     live = s.set_model(model)
     _save_meta()
-    return jsonify({"ok": True, "model": model, "live": bool(live)})
+    # `deferred`: the switch needs a new backend and a turn runs, so the restart
+    # waits for the next message (bridge._restart_or_defer). No turn is cut off.
+    return jsonify({"ok": True, "model": model, "live": bool(live),
+                    "deferred": bool(s.restart_pending)})
 
 
 # "manual" is the CLI's alias of default and is folded into it; "auto" is the
@@ -1564,28 +1567,37 @@ _VALID_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 
 @app.route("/sessions/<sid>/effort", methods=["POST"])
 def set_effort(sid):
-    """Thinking depth for THIS chat. Like model and permission mode, it applies
-    on the next message: the switch puts the backend dormant and the next send
-    revives it with --resume, so the conversation carries over."""
+    """Thinking depth for THIS chat. It applies to the next message and never
+    stops a turn in progress: a live backend takes it over the control channel
+    with no restart, and a restart, when one is necessary, waits for the turn
+    to end (ClaudeSession.set_effort). The answer carries `live`, `deferred`
+    and `busy` (a turn was in progress and keeps its depth)."""
     s = _sessions.get(sid)
     if not s:
         return jsonify({"ok": False}), 404
     effort = (request.get_json(silent=True) or {}).get("effort", "")
     if effort and effort not in _VALID_EFFORTS:
         return jsonify({"ok": False, "error": "bad effort"}), 400
-    s.set_effort(effort or None)
+    out = s.set_effort(effort or None)
     _save_meta()
-    return jsonify({"ok": True, "effort": s.effort or ""})
+    return jsonify({"ok": True, "effort": s.effort or "", "live": bool(out["live"]),
+                    "deferred": bool(out["deferred"]), "busy": bool(out["busy"])})
 
 
 @app.route("/sessions/<sid>/restart", methods=["POST"])
 def restart_session(sid):
     """Restart this chat's backend on its next message, keeping its transcript.
-    For config the CLI reads only at spawn (a new MCP server, a plugin)."""
+    For config the CLI reads only at spawn (a new MCP server, a plugin). A turn
+    in progress is not cut off: the answer then has `deferred`, and the restart
+    waits for the next message. `{"force": true}` stops at once, for a backend
+    that hangs."""
     s = _sessions.get(sid)
     if not s:
         return jsonify({"ok": False}), 404
-    return jsonify({"ok": True, "stopped": bool(s.restart_backend())})
+    force = bool((request.get_json(silent=True) or {}).get("force"))
+    took = bool(s.restart_backend(force=force))
+    deferred = bool(s.restart_pending)
+    return jsonify({"ok": True, "stopped": took and not deferred, "deferred": deferred})
 
 
 @app.route("/sessions/<sid>/permission", methods=["POST"])

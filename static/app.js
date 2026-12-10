@@ -3922,6 +3922,8 @@ async function selectModel(m) {
     });
     const j = await r.json();
     // Live = switched over the control channel, no restart, context kept warm.
+    // Not live = a new backend at the next message; a turn in progress is
+    // never cut off for it (bridge._restart_or_defer).
     s.notice("Model set to " + m.label + (j.live ? "." : ". Applies to your next message."));
   } catch (_) { s.notice("Model set to " + m.label + ". Applies to your next message."); }
 }
@@ -4005,13 +4007,20 @@ async function selectEffort(e) {
   const s = sessions.get(activeId);
   s.effort = e.id;
   $("#think").textContent = "think: " + effortLabel(e.id);
-  s.notice("Thinking depth set to " + effortLabel(e.id) + ". Applies to your next message.");
+  let j = null;
   try {
-    await fetch("/sessions/" + activeId + "/effort", {
+    const r = await fetch("/sessions/" + s.id + "/effort", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ effort: e.id }),
     });
+    j = await r.json();
   } catch (_) {}
+  // The switch never stops a turn (bridge.set_effort): a live backend takes it
+  // with no restart, and the CLI holds one depth for a whole turn, so a turn
+  // in progress keeps its depth and the next message uses the new one.
+  s.notice("Thinking depth set to " + effortLabel(e.id) + ". "
+    + (j && j.busy ? "The turn in progress keeps its depth. Your next message uses the new one."
+                   : "Applies to your next message."));
 }
 
 // Color a usage badge green → yellow → red as it nears its limit.

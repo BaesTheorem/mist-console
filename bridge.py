@@ -304,6 +304,10 @@ IDLE_REAP_SEC = int(os.environ.get("MIST_CONSOLE_IDLE_REAP_SEC", "900"))
 # task_notification must not pin a backend forever. 4 h covers the 2 h cap on a
 # background shell plus agents, which emit task_progress as they work.
 BG_TASK_REAP_SEC = int(os.environ.get("MIST_CONSOLE_BG_TASK_REAP_SEC", "14400"))
+# Seconds to wait for the CLI's answer to a live switch (thinking depth). The
+# CLI answers in milliseconds, in the middle of a tool call too; after this
+# wait the switch goes to the restart path, which never cuts a turn off.
+SWITCH_CALL_TIMEOUT = 10.0
 
 
 def _iter_jsonl(path):
@@ -816,6 +820,15 @@ class ClaudeSession:
         self._saw_init = False
         self._intentional_stop = False
         self._turn_active = False    # a send is in flight (no result yet); blocks reaping
+        # The CLI is inside a turn: set at its `init` (one per turn, and none at
+        # a bare spawn; claude 2.1.341), cleared at the `result`. It also covers
+        # a turn that the CLI starts by itself after a background task ends,
+        # which _turn_active does not see.
+        self._cli_turn = False
+        # Why this backend must start again, or None: a switch that needs a
+        # new process arrived while a turn ran, so the stop waits for the next
+        # send that starts a turn (_restart_or_defer).
+        self._restart_pending = None
         self._pause_pending = False  # a pause was sent; the next result marks the chat paused
         self.paused = False          # last turn ended on a pause; cleared by the next send
         self.api_mode = False        # next spawn goes through claude-api-gate (plan at its limit)
@@ -1134,6 +1147,8 @@ class ClaudeSession:
                 self.alive = True
                 self._started_at = time.time()
                 self._saw_init = False
+                self._cli_turn = False
+                self._restart_pending = None   # this process has the new configuration
                 self._resume_missing = False
                 self._init_sent = False
                 self._pending_perms = {}
@@ -1273,6 +1288,7 @@ class ClaudeSession:
                 return   # an old backend finally died; the live one is not ours to touch
             self.alive = False
             self._turn_active = False
+            self._cli_turn = False
         # Whatever this process was running in the background died with it,
         # crash or not: a reap, a model switch and a window close all kill the
         # subagents too. Close them in the stream so the monitor and the replay
@@ -1351,25 +1367,29 @@ class ClaudeSession:
         (`set_model`, the same request the TUI's /model sends) and applies to
         the next API call with no restart: no cold MCP boot, no spawn delay,
         prompt cache kept. Returns True when it applied live. A dormant chat
-        just records the choice for its next spawn (--model), and a live one
-        whose control call fails falls back to the old dormant-and-resume path."""
+        just records the choice for its next spawn (--model). A live one whose
+        control call fails needs a new backend, and that restart never cuts a
+        turn off (_restart_or_defer)."""
         model = model or None
         self.model = model
         if not self.alive:
             return False
+        payload = {"model": model} if model else {}
         if self._binary_newer_than_backend():
             # The CLI updated after this backend started. The running process
             # has the old model catalog, so a model the update added may not be
             # known to it: restart under the new binary (--resume keeps context).
-            self._resume_tried = False
-            self.stop()
-            return False
-        payload = {"model": model} if model else {}
+            if self._restart_or_defer("model") != "deferred":
+                return False
+            # A turn runs, so the restart waits for its end. For the rest of
+            # the turn the old process switches by its own catalog, when it
+            # knows the name.
+            ok, _ = self.control_call("set_model", payload)
+            return bool(ok)
         ok, _ = self.control_call("set_model", payload)
         if ok:
             return True
-        self._resume_tried = False
-        self.stop()
+        self._restart_or_defer("model")
         return False
 
     def _binary_newer_than_backend(self):
@@ -1379,25 +1399,116 @@ class ClaudeSession:
             return False
 
     def set_effort(self, effort):
-        """Switch thinking depth. Goes dormant; next send revives with the new
-        effort and --resume (so conversation context carries over)."""
-        effort = effort or None
-        if effort == self.effort:
-            return
-        self.effort = effort
-        if self.alive:
-            self._resume_tried = False
-            self.stop()
+        """Switch thinking depth. On a live backend this goes over the control
+        protocol: `apply_flag_settings` with `effortLevel` puts the level in the
+        CLI's flag settings (null gives the CLI's own default), with no
+        restart: no cold MCP boot, and the prompt cache stays. The CLI holds
+        one level for a whole turn, so a turn in progress keeps its depth and
+        the next message uses the new one (read from the requests of claude
+        2.1.341 on 2026-12-10). The CLI answers "success" to a level that it
+        does not know and changes nothing, so `get_settings` then confirms the
+        level in force.
 
-    def restart_backend(self):
+        A dormant chat just records the choice for its next spawn (--effort).
+        When the live call fails, or the CLI holds a different level, the
+        backend must start again: at once when it is idle, after the turn when
+        one runs (_restart_or_defer). Before 2026-12-10 every switch stopped
+        the backend, in the middle of a turn too, and nothing started the turn
+        again: a chat stayed dead for an hour.
+
+        Returns a dict: `changed`, `live` (in force with no restart),
+        `deferred` (a restart waits for the turn to end) and `busy` (a turn
+        was in progress, and it keeps its depth)."""
+        effort = effort or None
+        out = {"changed": effort != self.effort, "live": False, "deferred": False,
+               "busy": self._turn_running()}
+        if not out["changed"]:
+            return out
+        self.effort = effort
+        if not self.alive:
+            return out
+        ok, _ = self.control_call("apply_flag_settings", {"settings": {"effortLevel": effort}},
+                                  timeout=SWITCH_CALL_TIMEOUT)
+        if ok and self._effort_in_force(effort):
+            out["live"] = True
+            return out
+        out["deferred"] = self._restart_or_defer("effort") == "deferred"
+        return out
+
+    def _effort_in_force(self, effort):
+        """True when the live CLI holds `effort` for its next turn. None is the
+        CLI's own default, which has no fixed name to compare with."""
+        if effort is None:
+            return True
+        ok, resp = self.control_call("get_settings", timeout=SWITCH_CALL_TIMEOUT)
+        if not ok or not isinstance(resp, dict):
+            return False
+        return (resp.get("applied") or {}).get("effort") == effort
+
+    def restart_backend(self, force=False):
         """Stop the backend and let the next send resume it (same transcript,
         same cwd). This is how a chat picks up a config change the CLI only
-        reads at spawn: a new MCP server, a plugin, a settings edit. Returns
-        True when there was a live backend to stop."""
+        reads at spawn: a new MCP server, a plugin, a settings edit. While a
+        turn runs, the stop waits for the end of the turn (_restart_or_defer).
+        `force` stops at once, for a backend that hangs. Returns True when a
+        live backend was stopped or its restart is now pending."""
         if not self.alive:
             return False
-        self._resume_tried = False
-        self.stop()
+        if force:
+            self._restart_pending = None
+            self._resume_tried = False
+            self.stop()
+            return True
+        return self._restart_or_defer("config") != "dormant"
+
+    def _turn_running(self):
+        """A turn is in flight: one that send() started and that has no result
+        yet, or one that the CLI reports (its `init` came, its `result` did
+        not). A stop of the backend now would cut it off."""
+        return bool(self._turn_active or self._cli_turn)
+
+    @property
+    def restart_pending(self):
+        """Why this backend restarts at the next message, or None."""
+        return self._restart_pending
+
+    def _restart_or_defer(self, why):
+        """Stop the backend so that the next send starts it again with the
+        configuration of that moment (--resume keeps the conversation). A turn
+        in flight is never cut off: the stop then waits, and the next send
+        that starts a turn does it (_apply_pending_restart). The wait is until
+        that send, not until the end of the turn, because a backend that
+        finished its turn can still hold agents and shells at work. Returns
+        "stopped", "deferred", or "dormant" (no live backend, nothing to do)."""
+        with self._lock:
+            if not self.alive:
+                return "dormant"
+            if self._turn_running():
+                self._restart_pending = why
+                return "deferred"
+            self._restart_pending = None
+            self._resume_tried = False
+            self._stop_locked()
+        return "stopped"
+
+    def _apply_pending_restart(self):
+        """Do the restart that _restart_or_defer held back, now that no turn
+        runs. send() calls this before it starts a turn. A message that
+        arrives in the middle of a turn goes to the running backend and leaves
+        the restart pending. Returns True when the backend was stopped."""
+        with self._lock:
+            if not self._restart_pending or not self.alive or self._turn_running():
+                return False
+            proc = self.proc
+            self._restart_pending = None
+            self._resume_tried = False
+            self._stop_locked()
+        try:
+            # The new process resumes from the transcript of this one.
+            if proc is not None:
+                proc.wait(timeout=5)
+        except Exception:   # noqa: BLE001, S110 -- a slow exit must not block the send
+            pass
         return True
 
     def set_permission(self, mode):
@@ -1523,7 +1634,10 @@ class ClaudeSession:
         # SIGTERM — and because the stop was "intentional", the exit was swallowed
         # and the message vanished with a spinner left behind.
         with self._lock:
-            if timeout <= 0 or not self.alive or self._turn_active:
+            # _turn_running, not _turn_active alone: a turn that the CLI starts
+            # by itself (a background agent ended and MIST reports on it) has
+            # no send, and last_activity is then as old as the previous result.
+            if timeout <= 0 or not self.alive or self._turn_running():
                 return False
             if time.time() - self.last_activity < timeout:
                 return False
@@ -1549,6 +1663,7 @@ class ClaudeSession:
                 obj = {"type": "raw", "text": line}
             if obj.get("type") == "system" and obj.get("subtype") == "init":
                 self._saw_init = True
+                self._cli_turn = True        # one init per turn; the result closes it
                 self._resume_at = None       # the truncating resume (if any) took
                 self._fork_next = False
                 self.session_id = obj.get("session_id")
@@ -1616,6 +1731,7 @@ class ClaudeSession:
             elif obj.get("type") == "result":
                 self.last_activity = time.time()
                 self._turn_active = False   # turn done; reaper may reclaim once idle
+                self._cli_turn = False
                 if self._saw_init:
                     # A refused --resume also ends in an (error) result, but it
                     # never inits; _watch still needs its message to resend.
@@ -2361,6 +2477,10 @@ class ClaudeSession:
     def send(self, text, image_path=None, url=None, kind=None, display=None, image_paths=None):
         """`kind` marks a Console control message (pause / resume): it is shown
         as `display` in a control chip and never titles the chat."""
+        # A switch that needed a new backend waited for the turn to end. This
+        # send starts a turn, so the old backend stops first and the new one
+        # (below) gets the message. In the middle of a turn nothing happens.
+        self._apply_pending_restart()
         self.ensure_started()
         if not self.alive or not self.proc or self.proc.stdin is None:
             return False
