@@ -1257,6 +1257,13 @@ const PIN_ICON = '<svg class="pin-ico" viewBox="0 0 24 24" aria-hidden="true"><p
    (clip-path), where a background-color already carried the state. */
 const MIST_MARK = '<svg class="mist-ico" viewBox="0 0 12 22" aria-hidden="true"><path d="M6 0 12 11 6 22 0 11Z"/></svg>';
 
+// Rail marker titles for a chat that waits on Alex (Session.dotState, waitingChanged).
+const WAITING_WORD = {
+  card: "Waits on you: a card needs an answer",
+  mode: "Waits on you: pick a permission mode",
+  ask: "Waits on you: a decision",
+  question: "Asked you a question",
+};
 /* ---------- MIST's crystal ----------
    The animated crystal (the mist-anims pack, served from static/anims/<look>/<anim>.webp,
    see static/anims/README.md) stands in for the flat rhombus wherever the Console shows
@@ -1359,7 +1366,7 @@ function crystalEmotionFrom(text) {
 function crystalResolve() {
   const s = sessions.get(activeId), now = Date.now();
   if (!s) return { anim: "idle" };
-  if (s.permCards && s.permCards.size) return { anim: "alert" };
+  if ((s.permCards && s.permCards.size) || (s.waiting && s.waiting !== "question")) return { anim: "alert" };
   if (s.statusState === "error") return { anim: "error", look: "ember" };
   if (s.statusState === "thinking") return { anim: "thinking" };
   if (s.statusState === "working" || s.activeCount() > 0) return { anim: "loading" };
@@ -1415,8 +1422,9 @@ function crystalDot(dot, state) {
   // One clip for every busy state at 26 px (thinking and loading are not told
   // apart at that size), so a turn's tool-call flips never change the clip.
   const busy = state === "thinking" || state === "working" || state === "bg";
-  if (!busy && state !== "error") { slotHide(dot); dot.classList.remove("live"); return; }   // hidden, not removed: the clip stays decoded for the next turn
-  slotShow(dot, crystalSrc(state === "error" ? "error" : "thinking", state === "error" ? "ember" : crystal.look));
+  const wait = state === "waiting";   // the chat waits on Alex: the alert clip, and CSS makes it call (.dot.waiting)
+  if (!busy && !wait && state !== "error") { slotHide(dot); dot.classList.remove("live"); return; }   // hidden, not removed: the clip stays decoded for the next turn
+  slotShow(dot, crystalSrc(wait ? "alert" : state === "error" ? "error" : "thinking", state === "error" ? "ember" : crystal.look));
   dot.classList.add("live");   // every time: setStatus rewrites className around this call
 }
 function crystalGlyph(state) {
@@ -1427,7 +1435,7 @@ function crystalGlyph(state) {
 // answers (the rail renders before it) and after a look or on/off change.
 function crystalDotsRefresh() {
   document.querySelectorAll(".tab .dot").forEach((d) => {
-    const st = d.classList.contains("bg") ? "bg" : d.classList.contains("thinking") ? "thinking"
+    const st = d.classList.contains("waiting") ? "waiting" : d.classList.contains("bg") ? "bg" : d.classList.contains("thinking") ? "thinking"
       : d.classList.contains("working") ? "working" : d.classList.contains("error") ? "error" : "idle";
     crystalDot(d, st);
   });
@@ -1560,6 +1568,7 @@ class Session {
     this.permMode = info.permission_mode || "";
     this.effort = info.effort || "";
     this.condensed = !!info.condensed;   // condensed transcript; the rail folds it
+    this.waiting = info.waiting || "";   // why the chat waits on Alex, from the server (see dotState)
     this.archived = !!info.archived;     // hidden by Alex; bottom of the rail, collapsed
     this.lastActivity = info.last_activity ? info.last_activity * 1000 : Date.now();
     this.logEl = el("div", "session-log");
@@ -2647,11 +2656,25 @@ class Session {
   refreshDot() {
     const d = document.querySelector('.tab[data-sid="' + this.id + '"] .dot');
     if (!d) return;
-    const n = this.activeCount();
-    const st = n > 0 ? "bg" : this.statusState;
-    const cls = "dot " + (n > 0 ? "working bg" : this.statusState);
-    if (d.className.replace(" live", "") !== cls) { d.className = cls; crystalDot(d, st); }
-    d.title = n > 0 ? n + " running in background" : "";
+    const v = this.dotState();
+    if (d.className.replace(" live", "") !== v.cls) { d.className = v.cls; crystalDot(d, v.st); }
+    d.title = v.title;
+    if (d.parentElement) d.parentElement.classList.toggle("waiting", v.st === "waiting");
+  }
+  // Why this chat waits on Alex, as the rail shows it. The server decides
+  // (ClaudeSession.waiting in bridge.py): an open card, a mode ask, a decision
+  // banner, or a turn that ended on a question. A question in the chat he has
+  // on screen is read, so it does not call.
+  waitingShown() {
+    if (this.waiting === "question" && this.id === activeId && document.hasFocus()) return "";
+    return this.waiting || "";
+  }
+  // The rail marker of this chat. A chat that waits on Alex outranks busy and idle.
+  dotState() {
+    const w = this.waitingShown(), n = this.activeCount();
+    if (w) return { st: "waiting", cls: "dot waiting", title: WAITING_WORD[w] || WAITING_WORD.card };
+    return { st: n > 0 ? "bg" : this.statusState, cls: "dot " + (n > 0 ? "working bg" : this.statusState),
+             title: n > 0 ? n + " running in background" : "" };
   }
   // Background work the chat is doing right now: SDK background tasks plus
   // progress bars that a detached script still updates. A detached downloader or
@@ -4176,6 +4199,7 @@ function toggleSection(label) {
 }
 function renderTabs() {
   syncPhoneTitle();   // cheap, and titles change through several paths that all end here
+  syncWaitingPip();
   if (renaming || _draggingPins) return;   // the 1.5s refresh must not clobber an edit box or an in-progress drag
   const list = sortedSessions();
   const today = todayKey();
@@ -4250,11 +4274,12 @@ function renderTabs() {
     t.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); switchTo(s.id); }
     });
-    const bg = s.activeCount();
+    const v = s.dotState();
     const dot = s._dot || (s._dot = el("span"));   // kept across rebuilds: a new node is a new <img> (see crystalDot)
-    dot.className = "dot " + (bg > 0 ? "working bg" : s.statusState);
-    crystalDot(dot, bg > 0 ? "bg" : s.statusState);
-    dot.title = bg > 0 ? bg + " running in background" : "";
+    dot.className = v.cls;
+    crystalDot(dot, v.st);
+    dot.title = v.title;
+    if (v.st === "waiting") t.classList.add("waiting");
     t.appendChild(dot);
     t.appendChild(el("span", "ttitle", esc(s.title)));
     if (!s.archived) {
@@ -4292,15 +4317,16 @@ function renderTabs() {
   main.forEach((s) => {
     const want = railKey(s, today);
     const isActive = s.id === activeId;
+    const keep = isActive || !!s.waiting;   // a chat that waits on Alex shows wherever it sits
     const closed = collapsedSections.has(want);
     const past = !s.pinned && shown >= _railLimit;
-    if (past && !isActive) { folded++; return; }
+    if (past && !keep) { folded++; return; }
     if (want !== section && !past) header(want, closed);
-    // A collapsed section hides its chats, except the one you're looking at:
-    // the active tab stays visible so the rail never loses your place.
-    if (closed && !isActive) return;
+    // A collapsed section hides its chats, except the one you're looking at
+    // (the rail never loses your place) and each one that waits on you.
+    if (closed && !keep) return;
     if (!s.pinned && !past) shown++;
-    row(s, isActive, isActive && (past || closed));
+    row(s, isActive, keep && (past || closed));
   });
   if (folded) {
     const more = el("div", "tab tabmore",
@@ -5530,6 +5556,11 @@ function reportActiveChat() {
   }).catch(() => {});
 }
 setInterval(reportActiveChat, 30000);
+// The window came to the front: a question in the chat on screen is read now.
+window.addEventListener("focus", () => {
+  const s = sessions.get(activeId);
+  if (s && s.waiting === "question") { reportActiveChat(); s.refreshDot(); }
+});
 window.addEventListener("focus", reportActiveChat);
 reportActiveChat();
 
@@ -6335,8 +6366,24 @@ function opsKeys(e) {   // reaches this page only while the frame does not hold 
 }
 // The dashboard's close button and its Esc key send this from the frame.
 window.addEventListener("message", (e) => {
-  if (e.origin === location.origin && e.data && e.data.type === "mist-ops-close") closeOps();
+  if (e.origin !== location.origin || !e.data) return;
+  if (e.data.type === "mist-ops-close") closeOps();
+  else if (e.data.type === "mist-ops-chat" && typeof e.data.sid === "string") openOpsChat(e.data.sid);
 });
+// A Chat control of the dashboard made a chat (POST /ops/chat, opschat.py): close
+// the dashboard and show that chat.
+async function openOpsChat(sid) {
+  closeOps();
+  try {
+    if (!sessions.has(sid)) {
+      const list = await (await fetch("/sessions")).json();
+      const info = list.find((x) => x.id === sid);
+      if (!info) return;
+      sessions.set(sid, new Session(sid, info.title, info));
+    }
+    switchTo(sid);
+  } catch (_) {}
+}
 $("#opsBtn").addEventListener("click", () => openOps());
 $("#opsOpen").addEventListener("click", () => openOps());
 
@@ -7579,12 +7626,36 @@ function applySessionMeta(meta) {
   // A turn started in a chat whose stream the phone closed (suspend()): reopen
   // it with resume so the rail's dot and the log follow the turn live.
   if (meta.busy && s._suspended && !s.connected) s.connect();
+  if (meta.waiting !== undefined && s.waiting !== (meta.waiting || "")) { s.waiting = meta.waiting || ""; waitingChanged(s); }
   if (!s.init) {   // a dormant chat's badges come from its meta until it speaks
     if (meta.model && s.model !== meta.model) s.model = meta.model;
     if (meta.permission_mode && s.permMode !== meta.permission_mode) s.permMode = meta.permission_mode;
     if (meta.effort !== undefined && s.effort !== (meta.effort || "")) s.effort = meta.effort || "";
   }
   return changed;
+}
+/* A chat started or stopped waiting on Alex. Its rail marker moves in place,
+   like a status flip. The rail is built again only when the row must appear
+   or go: a chat that waits shows inside a collapsed section and past the page
+   limit (renderTabs), so that the call is never out of view. */
+function waitingChanged(s) {
+  s.refreshDot();
+  if (s.id === activeId) {
+    crystalRefresh();
+    if (s.waiting === "question" && document.hasFocus()) reportActiveChat();   // he reads it now: the server drops the mark
+  }
+  syncWaitingPip();
+  const tab = tabsEl.querySelector('.tab[data-sid="' + CSS.escape(s.id) + '"]');
+  if (s.waiting ? !tab : (tab && tab.dataset.onlyActive)) { _tabsSig = ""; renderTabs(); }
+}
+// Phone: the rail is a closed drawer, so the button that opens it carries the call.
+function syncWaitingPip() {
+  const b = $("#railOpen");
+  if (!b) return;
+  let n = 0;
+  for (const s of sessions.values()) if (s.id !== activeId && !s.archived && s.waitingShown()) n++;
+  b.classList.toggle("has-waiting", n > 0);
+  b.setAttribute("aria-label", n ? "Open the chat list. " + n + (n === 1 ? " chat waits" : " chats wait") + " on you" : "Open the chat list");
 }
 function dropSession(id) {
   const s = sessions.get(id);

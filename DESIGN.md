@@ -91,3 +91,7 @@ Beer CSS 5.0.3 supplies the fields, switches, chips, tabs, buttons, tables and t
 - A chart has one y axis, a legend when it has two or more series, and text in the text tokens.
 - The phone (under 760px) gets the same view as one column. A table row becomes a card, and the detail pane becomes a full-screen sheet.
 - No control is behind a sideways scroll. Under 1400px the Discord view shows its tiles two for each row and its panels one below the other.
+
+## Chat controls
+
+A control that opens a MIST chat about an item uses the `chat` icon. The top bar and the detail pane have an outlined button with a label ("Ask MIST", "Chat"). A row, a finding or an alert has the icon alone, in `--hud-dim`, and the icon takes the accent on hover. These controls add no color, no effect and no motion.

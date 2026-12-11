@@ -143,6 +143,19 @@ A mode pick also keeps the chat moving (`ClaudeSession.pick_permission`, behind 
 
 The message shows in the chat as a control chip (`kind: "mode"`), like pause and resume. Cards that lost their process, or that the pick answered, get a `perm_resolved` event, and the page removes their buttons. Tests: `tests/test_mode_pick.py`. The same cases ran against real backends on a second server (port 5099, temp data) on 2026-12-05.
 
+### A chat that waits on you
+
+The rail marker of a chat calls when the chat cannot continue without you. The marker plays the alert clip, hops, and sends out a ring in the warn color. The row gets a warn edge and a bold title, and it shows inside a collapsed section and past the page limit. The server decides the state (`ClaudeSession.waiting` in `bridge.py`), and each page gets it as `waiting` in the chat's meta:
+
+| State | Cause | It ends when |
+| --- | --- | --- |
+| `card` | a permission, question, elicitation or dialog card is open | the card has an answer |
+| `mode` | `mist-ask-mode` asked for a permission mode | you pick a mode or send a message |
+| `ask` | `mist-ask` queued a decision banner (`POST /sessions/<id>/ask`), and the turn ended | you send a message (a banner button sends one) |
+| `question` | the last line of the turn's reply ends with a question mark | you send a message, or you have the chat on screen with the window in front (`POST /active-chat`) |
+
+`ask` and `question` are in `sessions.json`, so a restart keeps them. `prefers-reduced-motion` stops the hop and the ring. Tests: `tests/test_waiting.py`.
+
 ### MCP panel
 
 Settings → **mcp servers** lists the active chat's servers with their live state (`mcp_status`) and the actions the TUI's `/mcp` screen has: **reconnect**, **disable/enable** for this chat (`mcp_toggle`), and **auth** for an OAuth connector (`mcp_authenticate`). A dormant chat shows its last-known set; an action wakes it (a resume, no tokens). **MCP elicitation** (a server asking the user for input) renders as a schema-driven form card instead of being auto-declined.
@@ -397,6 +410,8 @@ Sleep does not make a job late. The count starts again at the last wake, at an a
 - Each action is one line in `data/ops/actions.jsonl`.
 
 **Discord view.** The primary switch, quiet hours, the held queue (send now or discard), a test DM, and one row for each source. A source row shows banners, opened, DMs, stopped, last DM, a switch and a mute. The switches write `~/Library/Application Support/exobrain/notify-policy/policy.json`. The harness `bin/discord-dm` reads that file before each send, so a switch stops the DM and keeps the banner. Each decision is a line in `~/Library/Logs/exobrain/discord-dm.jsonl`.
+
+**Chat about an item.** A Chat control opens a MIST chat about the item you clicked, and the dashboard closes to show it. The controls are: **Ask MIST** in the top bar (the selected job, the Discord view, or each job that needs attention), **Chat** in the head of the detail pane, and a small chat icon on each table row, each finding, each failed run, each banner, each Discord send, each held alert and each sender. The key `c` does the same as **Ask MIST**. The page sends identifiers only (a label, a row time, a finding index) to `POST /ops/chat`. The server reads the item again and writes the first message (`opschat.py`): the state, the findings, the schedule, the newest runs and the last 40 lines of each log. Text that a job, a log or an alert wrote goes inside an `UNTRUSTED` block with a nonce. Tests: `tests/test_opschat.py`.
 
 **Safety.** The request guard of the Console covers the page and its routes. A POST must carry a JSON body (415 if not), so a form on another page cannot reach an action. Text from a log, a plist, a banner or Discord goes into the page with `textContent`. With `MIST_OPS_READONLY=1` the engine reads the machine and refuses each change. The test suite sets that variable, and `tests/conftest.py` stops the run if the engine is not read-only.
 
@@ -789,6 +804,8 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Running now (fleet: open turns, background agents/shells/monitors in every chat, headless routines) | **N running** chip in the top bar, only while something runs; click for the card, a row opens its chat, a task has a stop button | chat-details sheet, **Running** row, same card at full width |
 | Stale live numbers (freshness rule) | a badge past its age limit dims, gets a dashed border and shows its age (`· 3h old`) | same on the 7-day meter in the chat-details sheet (it reads the badge text) |
 | Operations dashboard (launchd jobs, Discord alerts) | top-bar button, or Settings > operations. A table with a detail pane on the right. Keys: `/`, `j`, `k`, Enter and Esc | drawer footer, **Ops**. One column: the tiles are two for each row, and each job is a card (state, last run, name and reason, run strip, schedule, banners). A tap opens the detail as a full-screen sheet with each action. The next-run, Discord and run-now columns are not in the card. In the Discord view each source is a card too: the name and the switch, the counts with their labels, then the mute control |
+| A chat that waits on you | its rail marker calls (alert clip, hop, ring), and the header crystal shows alert for the active chat | the same marker in the drawer, and a warn dot on the menu button while a chat other than the active one waits |
+| Chat about an Operations item | **Ask MIST** in the top bar (key `c`), **Chat** in the detail pane, a chat icon on each row and finding | the same controls. **Ask MIST** is an icon in the top bar, and the row icon is in the job's sheet, not on its card |
 | Chat streams | every visited chat keeps its stream open, so the rail sees a turn another client starts | the active chat and busy chats stream; an idle chat closes its stream a few seconds after you leave it (six-connection limit) and resumes on return, so its rail dot does not show a turn started elsewhere until you open it |
 
 ## Archive tier (data/ growth)

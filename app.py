@@ -202,6 +202,7 @@ def _session_meta(sid, s):
             "pinned": s.pinned, "pin_order": s.pin_order,
             "last_activity": s.last_activity,
             "busy": bool(getattr(s, "_turn_active", False)),
+            "waiting": s.waiting(),
             "model": s.model or "",
             "permission_mode": s.permission_mode or "",
             "effort": s.effort or "",
@@ -366,6 +367,7 @@ def _save_meta_now():
                          "last_activity": s.last_activity, "model": s.model,
                          "permission_mode": s.permission_mode,
                          "mode_ask": s.mode_ask,
+                         "ask_at": s.ask_at, "question_at": s.question_at,
                          "effort": s.effort,
                          "claude_session_id": s.claude_session_id,
                          "import_path": s.import_path, "cwd": s.cwd,
@@ -491,6 +493,9 @@ def _load_meta():
         # An open mode ask outlives a restart (see ClaudeSession.pick_permission).
         ask = m.get("mode_ask")
         _sessions[sid].mode_ask = ask if isinstance(ask, (int, float)) else None
+        for key in ("ask_at", "question_at"):   # why the chat waits on Alex (ClaudeSession.waiting)
+            v = m.get(key)
+            setattr(_sessions[sid], key, v if isinstance(v, (int, float)) else None)
         _order.append(sid)
         try:
             n = int(sid.lstrip("s"))
@@ -1476,6 +1481,9 @@ def active_chat():
         sid = body.get("sid")
         _active_chat = ({"sid": sid, "focused": bool(body.get("focused")),
                          "ts": time.time()} if sid in _sessions else None)
+        if _active_chat and _active_chat["focused"] and _sessions[sid].question_at is not None:
+            _sessions[sid].seen()   # he reads the question now: the rail marker stops calling
+            _save_meta()
         return jsonify({"ok": True})
     if not _active_chat or _active_chat["sid"] not in _sessions:
         return jsonify({})
@@ -1629,6 +1637,19 @@ def mode_ask(sid):
     if not s:
         return jsonify({"ok": False}), 404
     s.await_mode_pick()
+    _save_meta()
+    return jsonify({"ok": True})
+
+
+@app.route("/sessions/<sid>/ask", methods=["POST"])
+def decision_ask(sid):
+    """mist-ask calls this when it queues a decision banner. From the end of
+    the turn the chat waits on Alex, and its rail marker says so, until his
+    next message (a banner button sends one)."""
+    s = _sessions.get(sid)
+    if not s:
+        return jsonify({"ok": False}), 404
+    s.await_answer()
     _save_meta()
     return jsonify({"ok": True})
 
@@ -3136,6 +3157,43 @@ import ops  # noqa: E402
 
 OPS = ops.Ops(harness=HARNESS, data_dir=DATA_DIR)
 ops.register(app, OPS)
+
+import opschat  # noqa: E402
+
+
+@app.route("/ops/chat", methods=["POST"])
+def ops_chat():
+    """The dashboard's Chat controls: open a chat whose first message is the
+    state of the clicked item, as this server reads it now. Body: {kind:
+    "job", label} | {kind: "discord"} | {kind: "fleet"}, each with an optional
+    `focus` that names one row (opschat.py)."""
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "The request must carry a JSON body."}), 415
+    b = request.get_json(silent=True)
+    b = b if isinstance(b, dict) else {}
+    focus = b.get("focus") if isinstance(b.get("focus"), dict) else None
+    kind = b.get("kind")
+    try:
+        if kind == "job":
+            label = str(b.get("label") or "")
+            x = OPS.detail(label)
+            row = next((j for j in OPS.overview()["jobs"] if j["label"] == label), None)
+            seed, title = opschat.job_seed(x, row, focus), opschat.job_title(x, focus)
+        elif kind == "discord":
+            seed, title = opschat.discord_seed(OPS.discord(), focus), opschat.discord_title(focus)
+        elif kind == "fleet":
+            seed, title = opschat.fleet_seed(OPS.overview()), "Ops: jobs that need attention"
+        else:
+            return jsonify({"ok": False, "error": "Unknown kind."}), 400
+    except ops.OpsError as e:
+        return jsonify({"ok": False, "error": str(e)}), e.status
+    sid = _new_session(warm=False)
+    s = _sessions[sid]
+    s.title = title   # before the send, which names an untitled chat from its text
+    _touch(s)
+    s.send(seed)
+    _save_meta()
+    return jsonify({"ok": True, "sid": sid, "title": title})
 
 
 def _image_blocks(content):

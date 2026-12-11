@@ -260,6 +260,32 @@ body.tab-dragging, body.tab-dragging .tab { cursor: grabbing; }
 .tab .dot { width: 16px; height: 16px; flex-basis: 16px; clip-path: polygon(50% 8%, 75% 50%, 50% 92%, 25% 50%); }
 .tab .dot.live, #phoneStatus .ps-dot.live { clip-path: none; background: none !important; animation: none !important; overflow: visible; }
 .tab .dot.live img, #phoneStatus .ps-dot.live img { width: 26px; height: 26px; margin: -5px; display: block; }
+/* A chat that waits on Alex (Session.waiting in app.js: an open card, a mode ask, a
+   decision banner, a turn that ended on a question). Its marker plays the alert clip,
+   hops two times each cycle and sends out a ring. The row takes the warn edge and a
+   full-strength title. With no crystal pack the flat rhombus swells in the warn color. */
+.tab.waiting { border-left-color: var(--warn); }
+.tab.waiting .ttitle { color: var(--text); font-weight: 600; }
+.tab .dot.waiting { position: relative; background: var(--warn); animation: dot-call 1.4s ease-in-out infinite; }
+.tab .dot.live.waiting { animation: dot-hop 1.6s cubic-bezier(.3, .7, .4, 1) infinite !important; }
+.tab .dot.live.waiting::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+  box-sizing: border-box; border: 2px solid var(--warn); border-radius: 50%; pointer-events: none;
+  animation: dot-ring 1.6s ease-out infinite;
+}
+@keyframes dot-call { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.4); opacity: .5; } }
+@keyframes dot-hop { 0%, 46%, 100% { transform: translateY(0); } 14% { transform: translateY(-5px); } 28% { transform: translateY(0); } 37% { transform: translateY(-2px); } }
+@keyframes dot-ring { 0% { transform: scale(.4); opacity: .95; } 75%, 100% { transform: scale(1.45); opacity: 0; } }
+/* phone: the rail is a closed drawer, so the button that opens it carries the call */
+#railOpen.has-waiting { position: relative; }
+#railOpen.has-waiting::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--warn); pointer-events: none; animation: dot-call 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab .dot.waiting, .tab .dot.live.waiting, #railOpen.has-waiting::after { animation: none !important; }
+  .tab .dot.live.waiting::after { animation: none; transform: scale(1.1); opacity: .9; }
+}
 .crystal-hdr { width: 36px; height: 36px; display: block; margin: -6px 0; }
 .crystal-slot { display: block; }
 /* the animated wallpaper, when on: one <img> per clip, shown by display toggle (app.js slotShow) */

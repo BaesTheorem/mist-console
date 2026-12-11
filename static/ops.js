@@ -68,6 +68,39 @@ function field(el, style) {
 const iconBtn = (ico, title, onclick, data) =>
   h("button", Object.assign({ class: "icb circle small transparent", title, onclick }, data || {}), icon(ico));
 
+/* ---- a MIST chat about an item ----
+   The page sends identifiers only (a label, a row time, a finding index). The
+   server reads the item again and writes the first message (opschat.py), then
+   the Console closes the dashboard and shows the chat. */
+let chatBusy = false;
+async function openChat(body) {
+  if (chatBusy) return;
+  chatBusy = true;
+  toast("Opening a chat ...");
+  try {
+    const r = await fetch("/ops/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.sid) throw new Error(j.error || "The chat did not open (" + r.status + ").");
+    if (window.parent !== window) window.parent.postMessage({ type: "mist-ops-chat", sid: j.sid }, location.origin);
+    else { await fetch("/focus?sid=" + encodeURIComponent(j.sid)); location.href = "/"; }   // the dashboard as its own page
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    chatBusy = false;
+  }
+}
+const jobChat = (label, focus) => openChat({ kind: "job", label, focus: focus || null });
+/* The small chat control of one row. It stops the click, so a table row below it does not open. */
+const chatBtn = (title, go) =>
+  h("button", { class: "icb chat circle small transparent", title, "aria-label": title,
+    onclick: (e) => { e.stopPropagation(); go(); } }, icon("chat"));
+/* The chat for what is on screen: the selected job, the Discord view, or the jobs that need attention. */
+function chatHere() {
+  if (S.view === "discord") openChat({ kind: "discord" });
+  else if (S.sel) jobChat(S.sel);
+  else openChat({ kind: "fleet" });
+}
+
 /* ---- formatting ---- */
 const pad = (n) => String(n).padStart(2, "0");
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -360,7 +393,8 @@ function renderTable(d) {
         j.alerts7 ? h("span", { class: "opened" }, j.taps7 + " opened") : null),
       h("td", { class: "c-dm" }, dmIcon(j.dm)),
       h("td", { class: "c-act" }, j.can.includes("run")
-        ? iconBtn("play_arrow", "Run now", null, { "data-run": j.label }) : null)));
+        ? iconBtn("play_arrow", "Run now", null, { "data-run": j.label }) : null,
+        iconBtn("chat", "Chat with MIST about this job", null, { "data-chat": j.label, class: "icb chat circle small transparent" }))));
   }
   $("#rows").replaceChildren(frag);
   const empty = $("#empty");
@@ -476,7 +510,8 @@ function renderDetail() {
     return;
   }
   if (x.failed) {
-    root.replaceChildren(h("div", { class: "d-head" }, h("div", { class: "d-title" }, h("h2", null, x.label), closeBtn)),
+    root.replaceChildren(h("div", { class: "d-head" }, h("div", { class: "d-title" }, h("h2", null, x.label),
+      btn("Chat", "chat", "", () => jobChat(x.label), "Open a MIST chat about this job (c)"), closeBtn)),
       h("div", null), h("div", { class: "d-body" }, h("div", { class: "banner", "data-h": "critical" }, icon("error", { class: "fill" }), x.failed)));
     return;
   }
@@ -493,7 +528,8 @@ function renderDetail() {
     can("uninstall") ? btn("Uninstall", "eject", "quiet", () => act("uninstall"), "Remove it from launchd and move the installed plist to the Trash.") : null,
     can("delete") ? btn("Delete", "delete", "danger", () => act("delete")) : null);
   const head = h("div", { class: "d-head" },
-    h("div", { class: "d-title" }, h("h2", null, x.name), closeBtn),
+    h("div", { class: "d-title" }, h("h2", null, x.name),
+      btn("Chat", "chat", "", () => jobChat(x.label), "Open a MIST chat about this job (c)"), closeBtn),
     h("div", { class: "d-meta" }, mark(health), h("span", { class: "mono" }, x.label),
       h("span", { class: "tag" }, x.owner === "third" ? "not ours" : x.kind), h("span", null, state)),
     x.desc ? h("div", { class: "d-desc" }, x.desc) : null,
@@ -534,8 +570,9 @@ function tabOverview(body, x, row) {
   const last = x.runs[0];
   const lastOk = row && row.last_ok;
   body.append(sec("Status",
-    reasons.length ? h("div", { class: "reasons" }, reasons.map((r) =>
-      h("div", { class: "reason" }, icon(H_ICON[r.level], { class: "fill", "data-h": r.level }), h("div", null, r.text))))
+    reasons.length ? h("div", { class: "reasons" }, reasons.map((r, i) =>
+      h("div", { class: "reason" }, icon(H_ICON[r.level], { class: "fill", "data-h": r.level }), h("div", null, r.text),
+        chatBtn("Chat with MIST about this finding", () => jobChat(x.label, { what: "reason", i })))))
       : h("div", { class: "reason" }, icon(x.state === "off" ? "power_settings_new" : "check_circle", { class: "fill", "data-h": x.state === "off" ? "off" : "good" }),
         h("div", null, x.state === "off" ? "Off (" + x.why + "). Nothing to check." : "No problem found: the last run ended well and the job is on schedule.")),
     kv([
@@ -691,7 +728,8 @@ function tabRuns(body, x) {
       return h("tr", null, h("td", { class: "when" }, dayClock(r.start, true)), h("td", { class: "num" }, dur(r.duration_ms)),
         h("td", null, h("span", { class: "st", "data-h": lv }, icon(H_ICON[lv], { class: "fill" }),
           (RUN_WORD[r.cls] || r.cls) + (r.cls === "fail" ? ", exit " + r.code : ""))),
-        h("td", { class: "wrap" }, [r.reason, r.detail].filter(Boolean).join(" · ")));
+        h("td", { class: "wrap" }, [r.reason, r.detail].filter(Boolean).join(" · "),
+          lv === "critical" || lv === "serious" ? chatBtn("Chat with MIST about this run", () => jobChat(x.label, { what: "run", ts: r.start })) : null));
     })))));
 }
 
@@ -783,12 +821,14 @@ function tabAlerts(body, x) {
     x.banners.length ? h("table", { class: "mini" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Alert"))),
       h("tbody", null, x.banners.map((b) => h("tr", null, h("td", { class: "when" }, dayClock(b.ts)),
         h("td", { class: "wrap" }, h("b", { style: "color:var(--hud-text);font-weight:500" }, b.title), b.body ? " " + b.body : "",
-          b.tapped ? h("span", { class: "tag", title: "You clicked this banner on the Mac." }, "opened") : null)))))
+          b.tapped ? h("span", { class: "tag", title: "You clicked this banner on the Mac." }, "opened") : null,
+          chatBtn("Chat with MIST about this banner", () => jobChat(x.label, { what: "banner", ts: b.ts })))))))
       : h("div", { class: "hint" }, "None on record for this job. A banner from before 2026-12-10 carries no job name, so most older banners count for no job.")));
   body.append(sec("Discord sends", lastOf(x.sends.length, x.sends_total || 0, "sends"),
     x.sends.length ? h("table", { class: "mini" }, h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Result"), h("th", null, "Text"))),
       h("tbody", null, x.sends.map((s) => h("tr", null, h("td", { class: "when" }, dayClock(s.ts)), h("td", null, sendMark(s.action)),
-        h("td", { class: "wrap" }, s.text + (s.reason ? " (" + s.reason + ")" : ""))))))
+        h("td", { class: "wrap" }, s.text + (s.reason ? " (" + s.reason + ")" : ""),
+          chatBtn("Chat with MIST about this send", () => jobChat(x.label, { what: "send", ts: s.ts })))))))
       : h("div", { class: "hint" }, "None on record. The send ledger started on 2026-12-10.")));
 }
 
@@ -899,7 +939,8 @@ function renderDiscord() {
 
   // sources
   const body = h("tbody", null, d.sources.map((s) => h("tr", null,
-    h("td", { class: "c-name" }, h("div", { class: "jrow" }, h("span", { class: "jname" }, s.name), h("span", { class: "tag" }, s.is_job ? s.kind : "not a job"))),
+    h("td", { class: "c-name" }, h("div", { class: "jrow" }, h("span", { class: "jname" }, s.name), h("span", { class: "tag" }, s.is_job ? s.kind : "not a job"),
+      chatBtn("Chat with MIST about this sender", () => openChat({ kind: "discord", focus: { what: "source", id: s.id } })))),
     h("td", { class: "num c-n", "data-l": "banners" }, s.banners7 || ""), h("td", { class: "num c-n", "data-l": "opened" }, s.banners7 ? s.taps7 : ""),
     h("td", { class: "num c-n", "data-l": "DMs" }, s.sent7 || ""), h("td", { class: "num c-n", "data-l": "stopped" }, s.blocked7 || ""),
     h("td", { class: "when c-n", "data-l": "last DM" }, s.last ? dayClock(s.last) : ""),
@@ -934,11 +975,13 @@ function renderDiscord() {
     d.history.length ? h("div", { class: "scroll" }, h("table", { class: "mini cards" },
       h("thead", null, h("tr", null, h("th", null, "When"), h("th", null, "Source"), h("th", null, "Result"), h("th", null, "Text"))),
       h("tbody", null, d.history.map((r) => h("tr", null, h("td", { class: "when c-n" }, dayClock(r.ts, true)), h("td", { class: "c-name c-src" }, r.source), h("td", { class: "c-send" }, sendMark(r.action)),
-        h("td", { class: "wrap c-text" }, (r.count ? r.count + " alerts: " : "") + r.text + (r.reason ? " (" + r.reason + ")" : "")))))))
+        h("td", { class: "wrap c-text" }, (r.count ? r.count + " alerts: " : "") + r.text + (r.reason ? " (" + r.reason + ")" : ""),
+          chatBtn("Chat with MIST about this send", () => openChat({ kind: "discord", focus: { what: "send", ts: r.ts } }))))))))
       : h("div", { class: "hint" }, "Nothing sent since the ledger started.")));
 
   const held = d.held.length ? h("div", { class: "panel" }, h("div", { class: "pad" }, cap("Waiting for quiet hours to end"),
-    h("table", { class: "mini cards" }, h("tbody", null, d.held.map((r) => h("tr", null, h("td", { class: "when c-n" }, dayClock(r.ts)), h("td", { class: "c-name c-src" }, r.source), h("td", { class: "wrap c-text" }, r.text))))))) : null;
+    h("table", { class: "mini cards" }, h("tbody", null, d.held.map((r) => h("tr", null, h("td", { class: "when c-n" }, dayClock(r.ts)), h("td", { class: "c-name c-src" }, r.source), h("td", { class: "wrap c-text" }, r.text,
+      chatBtn("Chat with MIST about this held alert", () => openChat({ kind: "discord", focus: { what: "held", ts: r.ts } }))))))))) : null;
 
   fill(root, tiles, held, h("div", { class: "dcols" }, sources, side), hist);
   root.scrollTop = keep;
@@ -986,6 +1029,7 @@ for (const a of document.querySelectorAll("#views a")) {
 }
 $("#refresh").addEventListener("click", () => (S.view === "jobs" ? load(true) : loadDiscord(true)));
 $("#close").addEventListener("click", closeDashboard);
+$("#ask").addEventListener("click", chatHere);
 $("#kind").addEventListener("change", (e) => { S.kind = e.target.value; renderJobs(); });
 let qTimer = 0;
 $("#q").addEventListener("input", (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { S.q = e.target.value.trim(); renderJobs(); }, 120); });
@@ -1005,6 +1049,8 @@ for (const th of document.querySelectorAll("#jobs th[data-sort]")) {
 $("#rows").addEventListener("click", (e) => {
   const run = e.target.closest("[data-run]");
   if (run) { e.stopPropagation(); act("run", run.dataset.run); return; }
+  const chat = e.target.closest("[data-chat]");
+  if (chat) { e.stopPropagation(); jobChat(chat.dataset.chat); return; }
   const tr = e.target.closest("tr");
   if (tr) loadDetail(tr.dataset.label);
 });
@@ -1034,6 +1080,9 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "/" && !typing && S.view === "jobs") {
     e.preventDefault();
     $("#q").focus();
+  } else if (e.key === "c" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    chatHere();
   }
 });
 let rz = 0;

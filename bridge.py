@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -775,6 +776,43 @@ PROGRESS_PROMPT = (
 )
 
 
+class _Cards(dict):
+    """The open cards of one chat (ClaudeSession._pending_perms). It tells the
+    session each time the set changes, so the chat's `waiting` state on the
+    rail follows every path that opens, answers or drops a card."""
+
+    def __init__(self, changed):
+        super().__init__()
+        self._changed = changed
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._changed()
+
+    def pop(self, *args):
+        had = len(self)
+        out = super().pop(*args)
+        if len(self) != had:
+            self._changed()
+        return out
+
+    def clear(self):
+        had = len(self)
+        super().clear()
+        if had:
+            self._changed()
+
+
+_QUESTION_TAIL = re.compile(r"[\s*_`\"')\]]+$")
+
+
+def ends_with_question(text):
+    """True when the last line of a reply is a question: the turn ended and
+    the next move is Alex's."""
+    lines = [ln for ln in str(text or "").splitlines() if ln.strip()]
+    return bool(lines) and _QUESTION_TAIL.sub("", lines[-1]).endswith(("?", "？"))
+
+
 class ClaudeSession:
     """One conversation: a persisted event history + (lazily) a claude process."""
 
@@ -848,7 +886,14 @@ class ClaudeSession:
         self._task_info = {}
         self._turn_started = 0.0     # time the open turn was sent (0 = no turn)
         self._last_task_event = 0.0  # time of the newest task_* event (reaper grace)
-        self._pending_perms = {}     # can_use_tool request_id -> {input, suggestions}
+        self._pending_perms = _Cards(self._sync_waiting)   # can_use_tool request_id -> {input, suggestions}
+        # Why the chat waits on Alex (see waiting()). ask_at: time mist-ask
+        # queued a decision banner for this chat. question_at: time a turn
+        # ended on a question. The next message from him clears the two, and a
+        # look at the chat clears question_at (seen). Persisted in sessions.json.
+        self.ask_at = None
+        self.question_at = None
+        self._waiting_sent = ""      # the value the registry feed last carried
         # Time mist-ask-mode asked Alex which mode to work in, or None. While it
         # is set, a mode pick from any surface answers the ask (pick_permission).
         # Persisted in sessions.json so a Console restart does not drop the ask.
@@ -1151,7 +1196,7 @@ class ClaudeSession:
                 self._restart_pending = None   # this process has the new configuration
                 self._resume_missing = False
                 self._init_sent = False
-                self._pending_perms = {}
+                self._pending_perms.clear()
                 self._ui_attached = False
                 self._pending_ui_asks = {}
                 # A fresh backend starts un-flagged. If the OLD process's watcher
@@ -1537,6 +1582,48 @@ class ClaudeSession:
         His next pick answers the ask (pick_permission); a message from him
         in its place withdraws it (send)."""
         self.mode_ask = time.time()
+        self._sync_waiting()
+
+    def waiting(self):
+        """Why this chat waits on Alex, or "" when it does not:
+          card      a permission, question, elicitation or dialog card is open
+          mode      mist-ask-mode asked for a permission mode
+          ask       mist-ask queued a decision banner, and the turn ended
+          question  the last turn ended on a question that he did not see yet
+        The rail marker of the chat shows this state (`waiting` in the chat's
+        meta), on each page and on the phone."""
+        if self._pending_perms:
+            return "card"
+        if self.mode_ask is not None:
+            return "mode"
+        if self._turn_running():
+            return ""
+        if self.ask_at is not None:
+            return "ask"
+        if self.question_at is not None:
+            return "question"
+        return ""
+
+    def _sync_waiting(self):
+        """Push the chat's meta when its waiting state changed."""
+        now = self.waiting()
+        if now != self._waiting_sent:
+            self._waiting_sent = now
+            self._notify_activity()
+
+    def await_answer(self):
+        """mist-ask queued a decision banner for this chat. The chat waits on
+        Alex from the end of the turn to his next message."""
+        self.ask_at = time.time()
+        self._sync_waiting()
+
+    def seen(self):
+        """Alex has this chat on screen with the window in front. A question
+        at the end of a turn is thus read. A card, a mode ask and a decision
+        banner stay open until he answers."""
+        if self.question_at is not None:
+            self.question_at = None
+            self._sync_waiting()
 
     def pick_permission(self, mode, go=False):
         """A mode picked by Alex: the badge card, the phone sheet, or a
@@ -1559,6 +1646,7 @@ class ClaudeSession:
         busy = self._turn_active
         asked = bool(go) or self.mode_ask is not None
         self.mode_ask = None
+        self._sync_waiting()
         old_proc = self.proc if self.alive else None
         changed = bool(mode) and mode != self.permission_mode
         open_cards = list(self._pending_perms)
@@ -1744,6 +1832,9 @@ class ClaudeSession:
                     self._pause_pending = False
                     self.paused = True
                     self._broadcast({"type": "paused"})
+                self.question_at = (time.time() if not obj.get("is_error")
+                                    and ends_with_question(obj.get("result")) else None)
+                self._waiting_sent = self.waiting()   # the publish below carries it
                 self._notify_activity()
             elif obj.get("type") == "rate_limit_event":
                 # Keep the usage badges' reset/status fresh during Console-only
@@ -2529,6 +2620,8 @@ class ClaudeSession:
             self._pause_pending = kind == "pause"
             if not kind:
                 self.mode_ask = None   # he answered in words; a later pick is only a pick
+            self.ask_at = self.question_at = None   # a new turn: the old question has its answer
+            self._waiting_sent = self.waiting()     # the publish below carries it
         self._notify_activity()   # the rail's busy flag (a phone with this stream closed reopens it)
         ev = {"type": "user_text", "text": display}   # for live + replay
         if kind:
