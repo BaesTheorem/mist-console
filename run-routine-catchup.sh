@@ -11,7 +11,14 @@
 #   - skip if it already ran today (per-day marker)      -> no double runs
 #   - skip if we are before today's scheduled time       -> no overnight/dark-wake runs
 #   - skip if we are past the optional cutoff time        -> too stale to bother
+#   - skip if today's incomplete attempts reached the limit -> no run-all-day loop
 #   - otherwise run, and stamp the marker with today
+#
+# A run that ends incomplete (exit 75 from run-routine.sh) or that the budget
+# stopped (exit 124) leaves the marker unstamped, so the next fire of the plist
+# tries again. Give the plist some later slots for that. ROUTINE_DAY_ATTEMPTS
+# (default 3) limits the attempts in one day, and one banner says when the
+# limit is reached.
 set -e
 DIR="$1"
 SCHED="$2"                 # e.g. "08:00"
@@ -22,7 +29,7 @@ today=$(date +%Y-%m-%d)
 now_epoch=$(date +%s)
 sched_epoch=$(date -j -f "%Y-%m-%d %H:%M" "$today $SCHED" +%s)
 
-marker_dir="$HOME/.mist/routine-markers"
+marker_dir="${ROUTINE_MARKER_DIR:-$HOME/.mist/routine-markers}"
 marker="$marker_dir/$DIR.lastrun"
 mkdir -p "$marker_dir"
 
@@ -45,6 +52,21 @@ if [ -n "$CUTOFF" ]; then
 		echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR — past cutoff $CUTOFF; too stale for a catch-up run."
 		exit 0
 	fi
+fi
+
+# Attempt limit. The count is of runs that started today, and it starts again at
+# 0 each day. Added 2026-12-11 with the retry slots: before that, a run that the
+# 45-minute budget stopped stamped the day, and no later fire tried again (the
+# 2026-11-29 morning had no briefing for that reason).
+attempts_file="$marker_dir/$DIR.attempts"
+max_day="${ROUTINE_DAY_ATTEMPTS:-3}"
+a_day=""; a_n=0
+[ -f "$attempts_file" ] && read -r a_day a_n < "$attempts_file" || true
+[ "$a_day" = "$today" ] || a_n=0
+case "$a_n" in ''|*[!0-9]*) a_n=0 ;; esac
+if [ "$a_n" -ge "$max_day" ]; then
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR. $a_n attempts today did not finish; the limit is $max_day. Next try: tomorrow."
+	exit 0
 fi
 
 # Concurrency guard: an atomic mkdir lock, so two near-simultaneous fires (the
@@ -74,20 +96,30 @@ trap 'rmdir "$lock" 2>/dev/null' EXIT
 # Run (possibly a late catch-up). Signal transient-incomplete via exit 75 so we
 # can tell "finished" from "gave up after a network blip".
 diff_min=$(( (now_epoch - sched_epoch) / 60 ))
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] RUN $DIR — scheduled $SCHED, Δ ${diff_min}m (catch-up ok)."
+a_n=$((a_n + 1))
+printf '%s %s\n' "$today" "$a_n" > "$attempts_file.tmp" && mv "$attempts_file.tmp" "$attempts_file"
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] RUN $DIR — scheduled $SCHED, Δ ${diff_min}m (catch-up ok), attempt $a_n/$max_day today."
+runner="${ROUTINE_RUNNER:-$(cd "$(dirname "$0")" && pwd)/run-routine.sh}"
+notify="${ROUTINE_NOTIFY:-$HOME/Documents/Exobrain harness/mist-voice/bin/mist-notify}"
 set +e
-ROUTINE_SIGNAL_TRANSIENT=1 /bin/bash "$HOME/Documents/mist-console/run-routine.sh" "$DIR"
+ROUTINE_SIGNAL_TRANSIENT=1 /bin/bash "$runner" "$DIR"
 rc=$?
 set -e
 
-if [ "$rc" -eq 75 ]; then
-	# Transient failure that outlived the in-process retries. Leave the marker
-	# UNSTAMPED so the next launchd fire (a later wake, or tomorrow's 08:00) tries
-	# again — as long as we're still inside today's [SCHED, CUTOFF] window. Stay
-	# quiet (exit 0) so the session-start hook doesn't light a stale FAIL for a
-	# blip that isn't a broken routine.
-	echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR — transient-incomplete (rc=75); marker left unstamped so a later fire retries."
-	exit 0
+if [ "$rc" -eq 75 ] || [ "$rc" -eq 124 ]; then
+	# Incomplete: a transient failure that outlived the in-process retries (75),
+	# or a run that the budget stopped (124). Leave the marker UNSTAMPED so the
+	# next launchd fire (a retry slot, a later wake) tries again, as long as we
+	# are still inside today's [SCHED, CUTOFF] window and under the attempt limit.
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR — incomplete (rc=$rc), attempt $a_n/$max_day; marker left unstamped so a later fire retries."
+	if [ "$a_n" -ge "$max_day" ] && [ -x "$notify" ]; then
+		"$notify" "$DIR did not finish in $a_n attempts today. The next try is tomorrow." \
+			"MIST routine gave up" Basso "$HOME/Library/Logs/mist-routines.log" --discord || true
+	fi
+	# 75 stays quiet (exit 0) so the session-start hook does not light a FAIL
+	# for a network blip. A stopped run keeps its 124: it is not a blip.
+	[ "$rc" -eq 75 ] && exit 0
+	exit "$rc"
 fi
 
 # Reaching here means either success or a genuine failure. Either way, stamp the

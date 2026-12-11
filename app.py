@@ -2916,6 +2916,28 @@ def _slug(s):
     return s or "routine"
 
 
+def _rt_other_keys(fm):
+    """The lines of a routine's frontmatter that the editor does not own.
+
+    run-routine.sh reads more keys than the editor shows (fallback_model,
+    postcheck, probe_hosts). A save used to write name, description and model
+    only, so one edit of a routine's text in the Console removed its postcheck
+    and its network probe with no sign. Every other top-level key is kept as it
+    was written, with its indented continuation lines."""
+    keep, on = [], False
+    for ln in (fm or "").splitlines():
+        if not ln.strip():
+            continue
+        if ln[:1] in " \t":
+            if on:
+                keep.append(ln)
+            continue
+        on = re.match(r"[A-Za-z_][\w-]*\s*:", ln) is not None and not re.match(r"(name|description|model)\s*:", ln)
+        if on:
+            keep.append(ln)
+    return "".join(ln + "\n" for ln in keep)
+
+
 def _rt_meta_path(d):
     return os.path.join(ROUTINES_META, d + ".json")
 
@@ -3090,18 +3112,27 @@ def routines_save():
     # Keep a per-routine `model:` line (run-routine.sh passes it as --model)
     # across saves: the editor does not know the field, and dropping it would
     # silently move a routine back to the default model.
+    sk_path = os.path.join(rdir, "SKILL.md")
+    old_fm = ""
+    try:
+        with open(sk_path) as f:
+            old_text = f.read()
+        if old_text.startswith("---"):
+            old_fm = old_text[3:].split("\n---", 1)[0]
+    except Exception:
+        old_fm = ""
     model = (b.get("model") or "").strip()
     if not model:
-        try:
-            with open(os.path.join(rdir, "SKILL.md")) as f:
-                m = re.search(r"^model:\s*\"?([^\"\n]+)\"?\s*$", f.read().split("\n---", 2)[0], re.M)
-            model = m.group(1).strip() if m else ""
-        except Exception:
-            model = ""
-    fm = "---\nname: %s\ndescription: %s\n%s---\n\n%s\n" % (
-        json.dumps(name), json.dumps(desc), ("model: %s\n" % model) if model else "", prompt)
-    with open(os.path.join(rdir, "SKILL.md"), "w") as f:
+        m = re.search(r"^model:\s*\"?([^\"\n]+)\"?\s*$", old_fm, re.M)
+        model = m.group(1).strip() if m else ""
+    fm = "---\nname: %s\ndescription: %s\n%s%s---\n\n%s\n" % (
+        json.dumps(name), json.dumps(desc), ("model: %s\n" % model) if model else "",
+        _rt_other_keys(old_fm), prompt)
+    # Through a temporary file: a routine that starts at this moment reads the
+    # old text or the new text, never half of one.
+    with open(sk_path + ".tmp", "w") as f:
         f.write(fm)
+    os.replace(sk_path + ".tmp", sk_path)
     # A job the Console did not generate (catch-up runner, a harness script,
     # a hand-made plist) keeps its schedule: saving the text must not boot it
     # out or delete its plist.

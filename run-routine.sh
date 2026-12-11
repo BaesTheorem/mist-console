@@ -20,14 +20,14 @@ export LOGNAME="${LOGNAME:-$USER}"
 export MIST_UNATTENDED=1
 DIR="$1"
 [ -n "$DIR" ] || { echo "usage: run-routine.sh <routine-dir>"; exit 2; }
-SK="$HOME/.claude/scheduled-tasks/$DIR/SKILL.md"
+SK="${ROUTINE_SCHED_DIR:-$HOME/.claude/scheduled-tasks}/$DIR/SKILL.md"
 [ -f "$SK" ] || { echo "no SKILL.md for routine '$DIR'"; exit 0; }
 
-HARNESS="/Users/alexhedtke/Documents/Exobrain harness"
+HARNESS="${ROUTINE_HARNESS:-/Users/alexhedtke/Documents/Exobrain harness}"
 export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 # Resolve the CLI rather than pinning an install path; it lives in ~/.local/bin
 # under the native installer and in the npm prefix under a global npm install.
-CLAUDE="$(command -v claude)"
+CLAUDE="${ROUTINE_CLAUDE:-$(command -v claude)}"
 [ -n "$CLAUDE" ] || { echo "claude CLI not found on PATH"; exit 1; }
 
 # Strip the YAML frontmatter (everything up to and including the 2nd '---'),
@@ -58,6 +58,63 @@ MODEL_ARGS=()
 FALLBACK_MODEL="$(awk 'BEGIN{fm=0} /^---[[:space:]]*$/{fm++; next} fm==1 && /^fallback_model:/{sub(/^fallback_model:[[:space:]]*/, ""); gsub(/"/, ""); print; exit}' "$SK")"
 FALLBACK_MODEL="${FALLBACK_MODEL:-${ROUTINE_FALLBACK_MODEL:-claude-opus-5-5[1m]}}"
 [ "$FALLBACK_MODEL" = "none" ] && FALLBACK_MODEL=""
+
+# Optional postcheck. A `postcheck: <script> [args]` line in the frontmatter
+# names a harness script that tests whether the routine left its output: exit 0
+# = the output is there, 75 = cannot tell now (offline), other = it is missing.
+#
+# Added 2026-12-11 for the news briefing. A session can end with exit 0 and no
+# note (the model stopped early, or the host ended the turn), and nothing after
+# it could tell that from a success. With a postcheck, such a run counts as
+# incomplete: it runs one more time, and then a later fire retries. A run that
+# the budget stopped still counts as complete when its output is there.
+#
+# The value is not shell text. The first word is a path inside the harness, the
+# other words are plain arguments, and the script runs without a shell.
+POSTCHECK="$(awk 'BEGIN{fm=0} /^---[[:space:]]*$/{fm++; next} fm==1 && /^postcheck:/{sub(/^postcheck:[[:space:]]*/, ""); gsub(/"/, ""); print; exit}' "$SK")"
+POSTCHECK_TIMEOUT_SEC="${ROUTINE_POSTCHECK_TIMEOUT_SEC:-600}"
+POSTCHECK_RERUNS="${ROUTINE_POSTCHECK_RERUNS:-1}"
+POSTCHECK_RERAN=0
+PC=0
+run_postcheck() {
+	local parts=() word pid wd
+	PC=0
+	[ -n "$POSTCHECK" ] || return 0
+	read -r -a parts <<< "$POSTCHECK"
+	for word in "${parts[@]}"; do
+		if ! [[ "$word" =~ ^[A-Za-z0-9._=:/-]+$ ]]; then
+			echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: postcheck refused, '$word' is not a plain word. The run counts as complete."
+			return 0
+		fi
+	done
+	case "${parts[0]}" in
+		/*|*..*)
+			echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: postcheck refused, '${parts[0]}' is not a path inside the harness. The run counts as complete."
+			return 0 ;;
+	esac
+	if [ ! -x "$HARNESS/${parts[0]}" ]; then
+		echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: postcheck refused, $HARNESS/${parts[0]} is not an executable file. The run counts as complete."
+		return 0
+	fi
+	"$HARNESS/${parts[0]}" "${parts[@]:1}" &
+	pid=$!
+	( sleep "$POSTCHECK_TIMEOUT_SEC"; kill -TERM "$pid" 2>/dev/null ) &
+	wd=$!
+	wait "$pid"; PC=$?
+	pkill -P "$wd" 2>/dev/null; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
+	echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: postcheck '$POSTCHECK' rc=$PC."
+	return 0
+}
+
+# Hosts that must answer before the session starts. A `probe_hosts:` line in
+# the frontmatter replaces the default, for a routine that needs no Google
+# connector: the news briefing must not wait on the Calendar endpoint.
+PROBE_HOSTS=""
+for host in $(awk 'BEGIN{fm=0} /^---[[:space:]]*$/{fm++; next} fm==1 && /^probe_hosts:/{sub(/^probe_hosts:[[:space:]]*/, ""); gsub(/[",]/, " "); print; exit}' "$SK"); do
+	[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] && PROBE_HOSTS="$PROBE_HOSTS $host"
+done
+[ -n "$PROBE_HOSTS" ] || PROBE_HOSTS="api.anthropic.com calendarmcp.googleapis.com"
+NET_WAIT="${ROUTINE_NET_WAIT:-$HARNESS/scripts/wait-for-network.sh}"
 
 # Connector preflight, prepended to every routine.
 #
@@ -112,8 +169,8 @@ cd "$HARNESS"
 # So `claude mcp list` is NOT a valid readiness probe: it runs in its own
 # process and says "Connected" for connectors the routine's session never got.
 # Probe DNS + TCP + TLS to the actual endpoint hosts instead.
-for host in api.anthropic.com calendarmcp.googleapis.com; do
-	if ! "$HARNESS/scripts/wait-for-network.sh" "$host" 300; then
+for host in $PROBE_HOSTS; do
+	if ! "$NET_WAIT" "$host" 300; then
 		echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR — $host unreachable after 300s; skipping rather than running a routine with dead connectors."
 		# Same contract as a transient API failure: tell the on-time wrapper to
 		# leave today's marker unstamped so a later fire in the window retries.
@@ -155,12 +212,12 @@ LIMIT_WAITED=0
 # Only claude-api-gate adds the key, only to one child, and only when the plan's
 # weekly window is at 100%. The gate fails closed.
 unset ANTHROPIC_API_KEY
-API_GATE="$HOME/Documents/Exobrain harness/bin/claude-api-gate"
-LIMIT_RESET="$HOME/Documents/Exobrain harness/bin/limit-reset"
+API_GATE="$HARNESS/bin/claude-api-gate"
+LIMIT_RESET="$HARNESS/bin/limit-reset"
 LIMIT_RESET_USED=0
 PLAN_LIMIT_RE='session limit|weekly limit|usage limit|hit your limit|limit reached|out of usage credits'
 API_MODE=0
-NOTIFY="$HOME/Documents/Exobrain harness/mist-voice/bin/mist-notify"
+NOTIFY="${ROUTINE_NOTIFY:-$HARNESS/mist-voice/bin/mist-notify}"
 
 # Overall wall-clock budget for the claude runs (default 45 min). There was no
 # timeout at all, so a hung session held the routine, and its catch-up marker,
@@ -230,6 +287,15 @@ while :; do
 
 	if [ "$TIMED_OUT" -eq 1 ]; then
 		echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: killed after the ${TIMEOUT_SEC}s routine budget (rc=$RC); flagging."
+		if [ -n "$POSTCHECK" ]; then
+			set +e
+			run_postcheck
+			set -e
+			if [ "$PC" -eq 0 ]; then
+				echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: the output is there in spite of the timeout; complete."
+				exit 0
+			fi
+		fi
 		[ -x "$NOTIFY" ] && "$NOTIFY" "$DIR hung and was killed after $((TIMEOUT_SEC / 60)) min." \
 			"MIST routine timeout" Basso "$HOME/Library/Logs/mist-routines.log" || true
 		exit 124
@@ -251,6 +317,20 @@ while :; do
 	fi
 
 	if [ "$RC" -eq 0 ]; then
+		set +e
+		run_postcheck
+		set -e
+		if [ "$PC" -eq 0 ]; then
+			exit 0
+		fi
+		if [ "$PC" -ne 75 ] && [ "$POSTCHECK_RERAN" -lt "$POSTCHECK_RERUNS" ]; then
+			POSTCHECK_RERAN=$((POSTCHECK_RERAN + 1))
+			echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: the session ended with exit 0 but its output is missing (postcheck rc=$PC); running it again ($POSTCHECK_RERAN/$POSTCHECK_RERUNS)."
+			attempt=$((attempt - 1))
+			continue
+		fi
+		echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR: output not confirmed (postcheck rc=$PC); incomplete rather than failed."
+		[ "${ROUTINE_SIGNAL_TRANSIENT:-0}" = "1" ] && exit 75
 		exit 0
 	fi
 

@@ -430,6 +430,25 @@ Sleep does not make a job late. The count starts again at the last wake, at an a
 - Each action (enable, run, schedule edit, plist edit, disable, uninstall, delete) was checked with `launchctl` after the call.
 - For Discord, the channel history of Discord's API did not contain the DM of a source that was off, of a muted source, or of a held DM. It contained the DM of an open source.
 
+## Routines (scheduled headless runs)
+
+A routine is a `SKILL.md` file in `~/.claude/scheduled-tasks/<name>/`. `run-routine.sh <name>` gives the body of the file to `claude -p` in the harness folder, with `MIST_UNATTENDED=1` set. `run-routine-catchup.sh <name> <HH:MM> [cutoff]` puts a day marker around that run. A job that launchd starts after sleep then runs one time for the day, and not before its hour.
+
+The frontmatter of the file tells the runner how to treat the routine:
+
+| Key | Effect |
+| --- | --- |
+| `model` | The model for the session. |
+| `fallback_model` | The model to use when the first one has no usage credit left. `none` makes the run fail instead. |
+| `probe_hosts` | The hosts that must answer before the session starts. With no key, the runner probes the Anthropic API and the Calendar connector. A routine that uses no connector names only `api.anthropic.com`, so a connector outage does not stop it. |
+| `postcheck` | A harness script that tests if the routine left its output: exit 0 means present, 75 means that it cannot tell now, and each other code means missing. A session that ends with no output runs one more time. A second miss makes the run incomplete. |
+
+After an incomplete run (exit 75), or a run that the time limit stopped (exit 124), the runner does not stamp the day marker. The next start of the job thus tries again, and the plist of such a routine has subsequent time slots for that. `ROUTINE_DAY_ATTEMPTS` (default 3) limits the attempts of one day, and one banner tells you when the limit is reached.
+
+The routine editor writes `name`, `description` and `model`. It keeps each other key of the frontmatter as it was written (`_rt_other_keys` in `app.py`).
+
+`tests/test_routine_runner.py` runs the two scripts with a temporary home folder and stub programs. `tests/test_routines_save.py` tests the save of the editor with launchd replaced by a stub.
+
 ## Inline media (versioned embeds)
 
 A reply embeds a local file as `![alt](/abs/path.png)`. A `.pdf` embed renders in the WebView's own PDF viewer inside the bubble, with the attachment card under it as the caption and save button; the page loads it through
