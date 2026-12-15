@@ -731,9 +731,10 @@ class Api:
             return ""
 
     def open_url(self, url):
-        """Open a link in the default browser instead of navigating the WKWebView."""
+        """Open a link in the default browser instead of navigating the WKWebView.
+        A tel: link goes to FaceTime, which offers the call through the iPhone."""
         try:
-            if isinstance(url, str) and url.startswith(("http://", "https://")):
+            if isinstance(url, str) and url.startswith(("http://", "https://", "tel:")):
                 subprocess.run(["/usr/bin/open", url], check=False)
         except Exception:
             pass

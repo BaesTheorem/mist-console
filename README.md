@@ -826,6 +826,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | A chat that waits on you | its rail marker calls (alert clip, hop, ring), and the header crystal shows alert for the active chat | the same marker in the drawer, and a warn dot on the menu button while a chat other than the active one waits |
 | Chat about an Operations item | **Ask MIST** in the top bar (key `c`), **Chat** in the detail pane, a chat icon on each row and finding | the same controls. **Ask MIST** is an icon in the top bar, and the row icon is in the job's sheet, not on its card |
 | Chat streams | every visited chat keeps its stream open, so the rail sees a turn another client starts | the active chat and busy chats stream; an idle chat closes its stream a few seconds after you leave it (six-connection limit) and resumes on return, so its rail dot does not show a turn started elsewhere until you open it |
+| Phone numbers in replies | a North American number with separators (816-994-7380, (816) 994-7380) is a `tel:` link. A click opens the Phone app, which places the call through the iPhone. Right-click gives **Call** and **Copy number**. Numbers in code stay plain | a tap opens the dialer (the iOS shell hands `tel:` to the system); the long-press sheet is unchanged |
 
 ## Archive tier (data/ growth)
 

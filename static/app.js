@@ -938,14 +938,40 @@ function setRecipeView(rid, view) {
   paintTimers(); paintChecks();
 }
 
+/* Phone numbers become tel: links, so a number in a reply is one click to call
+   (FaceTime or iPhone Continuity on the Mac, the dialer on the phone). Only
+   North American numbers with separators match (816-994-7380, (816) 994-7380,
+   +1 816.994.7380), so dates, ids and times stay plain. The pass walks the
+   rendered HTML and touches text only: never a tag, an attribute, or the inside
+   of <a>, <code> or <pre>. */
+const PHONE_RE = /(^|[^\w+\-.\/])((?:\+?1[\s.\-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.\-])\d{3}[\s.\-]\d{4})(?![\w\-]|\.\d)/g;
+function telHref(num) {
+  const d = num.replace(/\D/g, "");
+  return "tel:+" + (d.length === 10 ? "1" + d : d);
+}
+function linkifyPhones(html) {
+  let skip = 0;
+  return html.split(/(<[^>]*>)/).map((part) => {
+    if (part.startsWith("<")) {
+      const m = /^<(\/?)(a|code|pre)\b/i.exec(part);
+      if (m) skip = Math.max(0, skip + (m[1] ? -1 : 1));
+      return part;
+    }
+    if (skip || !/\d{4}/.test(part)) return part;
+    return part.replace(PHONE_RE, (_, pre, num) =>
+      pre + '<a class="tel" href="' + telHref(num) + '">' + num + "</a>");
+  }).join("");
+}
+
 /* inline-only formatting, used inside table cells where the block passes don't run */
 function inlineMd(s) {
-  return esc(s)
+  const out = esc(s)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
     .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2">$1</a>')
     .replace(/(^|[\s(])(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g, '$1<a href="$2">$2</a>');
+  return linkifyPhones(out);
 }
 /* split a GFM table row into trimmed cells, tolerating optional edge pipes */
 function tableCells(line) {
@@ -1142,6 +1168,7 @@ function _md(src) {
         ? p
         : `<p>${p.replace(/\n/g, "<br>")}</p>`)
     .join("");
+  src = linkifyPhones(src);
   src = src.replace(/ (\d+) /g, (_, i) => fences[+i]);
   return src;
 }
@@ -7212,7 +7239,7 @@ logs.addEventListener("click", async (e) => {
   const link = e.target.closest("a[href]");
   if (link) {
     const href = link.getAttribute("href");
-    if (/^https?:/i.test(href)) { e.preventDefault(); openExternal(href); }
+    if (/^(https?|tel):/i.test(href)) { e.preventDefault(); openExternal(href); }
   }
 });
 
@@ -7340,7 +7367,11 @@ logs.addEventListener("contextmenu", (e) => {
 
   const link = e.target.closest("a[href]");
   const href = link && link.getAttribute("href");
-  if (href && /^https?:/i.test(href)) {
+  if (href && /^tel:/i.test(href)) {
+    items.push("-");
+    items.push({ icon: "call", label: "Call", run: () => openExternal(href) });
+    items.push({ icon: "content_copy", label: "Copy number", run: () => copyText(link.textContent) });
+  } else if (href && /^https?:/i.test(href)) {
     items.push("-");
     items.push({ icon: "open_in_new", label: "Open link", run: () => openExternal(href) });
     items.push({ icon: "link", label: "Copy link", run: () => copyText(href) });
