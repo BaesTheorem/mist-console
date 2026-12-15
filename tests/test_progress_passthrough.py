@@ -54,5 +54,5 @@ def test_run_prints_the_output_of_the_command_under_a_pty():
     code = "print('line one'); print('line two')"
     for extra in ([], ["--no-pty"]):
         r = subprocess.run([sys.executable, CLI, "run", "--label", "t", *extra, "--", sys.executable, "-c", code],
-                           capture_output=True, text=True, env=env, timeout=30)
+                           capture_output=True, text=True, env=env, timeout=30, check=False)
         assert (r.returncode, r.stdout) == (0, "line one\nline two\n"), extra
