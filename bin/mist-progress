@@ -322,7 +322,8 @@ class Passthrough:
     same line. Those frames are worth pixels and worth nothing in a transcript,
     and this output is read back by a model, where every frame is tokens. So only
     \\n-terminated lines are emitted, each collapsed to its final frame. Ordinary
-    output is untouched; `--raw` turns the filtering off."""
+    output is untouched, except that a pty's \\r\\n line end comes out as \\n;
+    `--raw` turns the filtering off."""
 
     def __init__(self, out, raw=False):
         self.out = out
@@ -340,7 +341,12 @@ class Passthrough:
             if i < 0:
                 break
             line, data = data[:i + 1], data[i + 1:]
-            keep.append(line.rsplit(b"\r", 1)[-1] if b"\r" in line else line)
+            # A pty ends every line with \r\n. That \r is the line end, not a
+            # redraw, so it comes off before the frames collapse. Until
+            # 2026-12-14 it did not, and under a pty (the default) every line
+            # of a command's output came out empty.
+            body = line[:-1].rstrip(b"\r")
+            keep.append(body.rsplit(b"\r", 1)[-1] + b"\n")
         # An unterminated frame stays pending: it's either a half-read line or the
         # meter's live frame, and neither should be emitted yet. Bound it without
         # losing real output: redraw frames (\r present) collapse to the live
@@ -360,7 +366,7 @@ class Passthrough:
         """Emit whatever the command left unterminated (its last meter frame, or a
         final line with no newline), so nothing real is swallowed."""
         if self.pending:
-            tail = self.pending.rsplit(b"\r", 1)[-1] if not self.raw else self.pending
+            tail = self.pending.rstrip(b"\r").rsplit(b"\r", 1)[-1] if not self.raw else self.pending
             if tail.strip():
                 self._emit(tail if tail.endswith(b"\n") else tail + b"\n")
             self.pending = b""
