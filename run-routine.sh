@@ -144,10 +144,13 @@ ROUTINE_ABORT_CONNECTORS_MISSING
 A run that quietly skips the calendar or the email scan is worse than no run:
 it looks finished, so nobody re-runs it. Aborting lets a later fire retry.
 
---- ROUTINE BEGINS ---
-
 '
-PROMPT="${PREFLIGHT}${PROMPT}"
+# The split line names the routine, so `bin/traces cost` can give each run's
+# cost to the routine. Three fantasy routines share one SKILL.md body, so the
+# body alone cannot tell them apart.
+PROMPT="${PREFLIGHT}--- ROUTINE BEGINS (${DIR}) ---
+
+${PROMPT}"
 
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] running routine: $DIR"
 cd "$HARNESS"
