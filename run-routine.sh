@@ -18,6 +18,9 @@ export LOGNAME="${LOGNAME:-$USER}"
 # hook (.claude/hooks/guard-unattended.py) keys on this variable and refuses
 # instruction-file writes and persistence shells for the session.
 export MIST_UNATTENDED=1
+# The calls of one run come back to back (98% of the gaps are under 5 min), so a
+# 5-minute cache write (1.25x the input price) costs less than a 1-hour one (2x).
+export FORCE_PROMPT_CACHING_5M=1
 DIR="$1"
 [ -n "$DIR" ] || { echo "usage: run-routine.sh <routine-dir>"; exit 2; }
 SK="${ROUTINE_SCHED_DIR:-$HOME/.claude/scheduled-tasks}/$DIR/SKILL.md"
