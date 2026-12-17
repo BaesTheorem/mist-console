@@ -241,23 +241,30 @@ body.tab-dragging, body.tab-dragging .tab { cursor: grabbing; }
 .tab.tabmore { color: var(--md-sys-color-on-surface-variant); font-style: italic; }
 .tab.tabmore .msi { font-size: 14px; flex: 0 0 auto; }
 .tab.tabmore:focus-visible { outline: 1px solid var(--teal); outline-offset: -1px; }
-/* Status marker: MIST's own silhouette, the tall rhombus from the logo, clipped
-   out of the existing box so every state rule (color, breathe, glow) still just
-   sets a background. Every chat in the rail wears it, in every theme. */
+/* Status marker: MIST's own silhouette, the tall rhombus from the logo. Every chat in
+   the rail wears it, in every theme.
+   The clip sits on ::before, never on the marker's own box. The live crystal <img> is
+   drawn 5 px outside that box, and when the clip came back on the box in the same style
+   change that hid the <img>, WebKit repainted only the area inside the clip: the halo,
+   the edge and the two orbs of the last frame stayed on screen around the idle rhombus
+   until something else repainted the row (2026-12-17). A state rule sets --dot-c. */
 .tab .dot {
-  width: 8px; height: 13px; flex: 0 0 8px; background: var(--dim);
+  position: relative; width: 16px; height: 16px; flex: 0 0 16px; --dot-c: var(--dim);
   border-radius: 0; transform: none;
-  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
 }
-.tab .dot.idle { background: var(--md-sys-color-outline-variant); }
+.tab .dot::before {
+  content: ""; position: absolute; inset: 0; background: var(--dot-c);
+  clip-path: polygon(50% 8%, 75% 50%, 50% 92%, 25% 50%);
+}
+.tab .dot.idle { --dot-c: var(--md-sys-color-outline-variant); }
 /* thinking/working dots breathe so you can spot which chats are live at a glance */
-.tab .dot.thinking { background: var(--violet); animation: dot-breathe 1.15s ease-in-out infinite; }
-.tab .dot.working { background: var(--teal); animation: dot-breathe 1.15s ease-in-out infinite; }
-.tab .dot.error { background: var(--err); }
+.tab .dot.thinking { --dot-c: var(--violet); animation: dot-breathe 1.15s ease-in-out infinite; }
+.tab .dot.working { --dot-c: var(--teal); animation: dot-breathe 1.15s ease-in-out infinite; }
+.tab .dot.error { --dot-c: var(--err); }
 /* MIST's crystal (static/anims, optional): the header mark, the spinner glyph and the
    markers of LIVE chats are animated WebPs; idle chats keep the still flat rhombus above.
    The <img> is drawn larger than its box so the crystal itself matches the rhombus. */
-.tab .dot { width: 16px; height: 16px; flex-basis: 16px; clip-path: polygon(50% 8%, 75% 50%, 50% 92%, 25% 50%); }
+.tab .dot.live::before { display: none; }
 .tab .dot.live, #phoneStatus .ps-dot.live { clip-path: none; background: none !important; animation: none !important; overflow: visible; }
 .tab .dot.live img, #phoneStatus .ps-dot.live img { width: 26px; height: 26px; margin: -5px; display: block; }
 /* A chat that waits on Alex (Session.waiting in app.js: an open card, a mode ask, a
@@ -266,7 +273,7 @@ body.tab-dragging, body.tab-dragging .tab { cursor: grabbing; }
    full-strength title. With no crystal pack the flat rhombus swells in the warn color. */
 .tab.waiting { border-left-color: var(--warn); }
 .tab.waiting .ttitle { color: var(--text); font-weight: 600; }
-.tab .dot.waiting { position: relative; background: var(--warn); animation: dot-call 1.4s ease-in-out infinite; }
+.tab .dot.waiting { --dot-c: var(--warn); animation: dot-call 1.4s ease-in-out infinite; }
 .tab .dot.live.waiting { animation: dot-hop 1.6s cubic-bezier(.3, .7, .4, 1) infinite !important; }
 .tab .dot.live.waiting::after {
   content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px;
@@ -1462,7 +1469,7 @@ details.tool[open] > summary.tool-head::before { content: "expand_more"; }
   margin-top: 4px; color: var(--dim); font-size: 10px; user-select: text;
 }
 /* tab-rail dot: an active background task pulses teal like a working turn */
-.tab .dot.bg { background: var(--teal); animation: dot-breathe 1.15s ease-in-out infinite; }
+.tab .dot.bg { --dot-c: var(--teal); animation: dot-breathe 1.15s ease-in-out infinite; }
 
 /* ---------- rich tool input: diffs + todo lists ---------- */
 .tool .toolrich { margin: 0; padding: 0; font-size: 12px; }
