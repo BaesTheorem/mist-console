@@ -94,6 +94,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Conversation mode listens to you through the microphone. Speech is transcribed on this Mac and never leaves it.</string>
   <key>NSBluetoothAlwaysUsageDescription</key><string>Tools MIST runs from a chat (BLE scans, the Flipper, the scooter, the Plaud) talk to your Bluetooth devices. Nothing is sent off this Mac.</string>
+  <key>NSLocationUsageDescription</key><string>Wi-Fi tools MIST runs from a chat read the names and hardware addresses of nearby access points, which macOS gives only to an app with location permission. Your position is not stored or sent.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>Wi-Fi tools MIST runs from a chat read the names and hardware addresses of nearby access points, which macOS gives only to an app with location permission. Your position is not stored or sent.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Light sync (govee-music) reads the audio of one app on this Mac to move the room lights with it. The sound stays on this Mac.</string>
 </dict>
 </plist>
