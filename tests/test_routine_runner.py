@@ -326,6 +326,31 @@ def test_catchup_live_lock_blocks_a_second_run(tree):
     assert not (tree.markers / "demo.attempts").exists()  # a skipped fire is not an attempt
 
 
+def test_catchup_old_lock_with_a_live_pid_blocks_a_second_run(tree):
+    """2026-12-19: the Mac slept through a news run, so it lasted 3 h of wall time. Age alone called the lock dead."""
+    env = stub_runner(tree, 0)
+    lock = tree.markers / "demo.lock"
+    lock.mkdir()
+    (lock / "pid").write_text(f"{os.getpid()}\n")
+    old = time.time() - 3 * 3600
+    os.utime(lock, (old, old))
+    r = tree.catchup(**env)
+    assert r.returncode == 0 and runner_calls(tree) == 0 and "holds the lock" in r.stdout
+    assert (lock / "pid").exists()
+
+
+def test_catchup_lock_with_a_dead_pid_is_reclaimed(tree):
+    env = stub_runner(tree, 0)
+    dead = subprocess.Popen(["true"])
+    dead.wait()
+    lock = tree.markers / "demo.lock"
+    lock.mkdir()
+    (lock / "pid").write_text(f"{dead.pid}\n")
+    r = tree.catchup(**env)
+    assert r.returncode == 0 and runner_calls(tree) == 1 and "reclaiming" in r.stdout
+    assert not lock.exists()
+
+
 def test_catchup_before_the_slot_and_after_the_cutoff_do_not_run(tree):
     env = stub_runner(tree, 0)
     hour = int(time.strftime("%H"))

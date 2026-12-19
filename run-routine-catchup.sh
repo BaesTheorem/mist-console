@@ -76,22 +76,29 @@ fi
 # burned the day on a transient failure (marker said "ran today", so no fire ever
 # retried, and a dropped connection meant NO briefing at all: the 2026-07-20
 # incident). Now the marker is stamped only AFTER a genuinely complete run.
+# The lock dir holds the pid of the run that owns it. A live pid means a live
+# run, whatever the lock's age: on a sleeping laptop the watchdog's sleep stops
+# too, so a real run can last hours of wall time (07:41 to 10:51 on
+# 2026-12-19). A dead pid means a crashed run. Lock age decides only for an
+# old lock with no pid file. Readers: news/news_paths.py routine_lock_alive().
 lock="$marker_dir/$DIR.lock"
 if ! mkdir "$lock" 2>/dev/null; then
-	# Lock held. Distinguish a live run from a stale lock left by a hard-killed
-	# run (crash/reboot) so we don't block the briefing forever: if the lock dir
-	# is older than 60 min (well beyond any real run), reclaim it and proceed.
 	lock_age=$(( now_epoch - $(stat -f %m "$lock" 2>/dev/null || echo "$now_epoch") ))
-	if [ "$lock_age" -gt 3600 ]; then
-		echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR — reclaiming stale lock ($lock, ${lock_age}s old)."
-		rmdir "$lock" 2>/dev/null
+	lock_pid=$(cat "$lock/pid" 2>/dev/null || true)
+	if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null; then
+		echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR — run $lock_pid holds the lock ($lock, ${lock_age}s old); not double-running."
+		exit 0
+	elif [ -n "$lock_pid" ] || [ "$lock_age" -gt 3600 ]; then
+		echo "[$(date '+%Y-%m-%d %H:%M:%S')] $DIR — reclaiming stale lock ($lock, ${lock_age}s old, pid ${lock_pid:-none})."
+		rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null
 		mkdir "$lock" 2>/dev/null || { echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR — lock race after reclaim; backing off."; exit 0; }
 	else
 		echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR — another run holds the lock ($lock, ${lock_age}s old); not double-running."
 		exit 0
 	fi
 fi
-trap 'rmdir "$lock" 2>/dev/null' EXIT
+echo $$ > "$lock/pid"
+trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null' EXIT
 
 # Run (possibly a late catch-up). Signal transient-incomplete via exit 75 so we
 # can tell "finished" from "gave up after a network blip".
