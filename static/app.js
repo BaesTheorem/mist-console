@@ -1488,12 +1488,22 @@ function fmtClock(ms) {
   h = h % 12 || 12;
   return h + ":" + (m < 10 ? "0" + m : m) + " " + ap;
 }
+/* The calendar date of a stamp: "Sat Dec 19", with the year added when it is
+   not the current year. Shown next to every clock time, so a chat that spans
+   days, or one reopened later, says which day each message and step is from. */
+const _DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const _MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function fmtDate(ms) {
+  const d = new Date(ms);
+  const y = d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear();
+  return _DOW[d.getDay()] + " " + _MON[d.getMonth()] + " " + d.getDate() + y;
+}
 // Server events carry `ts` in epoch SECONDS; convert to ms (undefined stays undefined).
 function tsMs(sec) { return (sec != null) ? sec * 1000 : undefined; }
 function makeTs(ts) {
   const span = el("span", "ts");
   if (ts) {
-    span.textContent = fmtClock(ts);
+    span.textContent = fmtDate(ts) + " · " + fmtClock(ts);
     span.title = new Date(ts).toLocaleString();
   }
   return span;
@@ -1516,7 +1526,7 @@ function fmtClockS(ms) {
 function stampTurn(node, sec, body) {
   if (!node || sec == null) return;
   if (body && !body.childElementCount) return;
-  node.dataset.ts = fmtClockS(sec * 1000);
+  node.dataset.ts = fmtDate(sec * 1000) + " · " + fmtClockS(sec * 1000);
 }
 
 /* ---------- session registry ---------- */

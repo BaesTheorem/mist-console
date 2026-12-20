@@ -170,7 +170,7 @@ Hover a message (or right-click it) for **edit & resend**, **regenerate**, **bra
 
 ### Time stamps (every turn, not only every message)
 
-Each bubble's header carries the time it began. A MIST bubble is one reply but many API turns (an agentic run can take an hour), so every text block, step group and step card after the bubble's first element also carries the time it began, with seconds (`stampTurn` in app.js). The stamp is a `data-ts` attribute that CSS draws, because a streaming text block's innerHTML is rebuilt on every delta and the step labels are rewritten as cards arrive. Condensed history already has one `mist_msg` bubble per API turn, so it needs nothing extra.
+Each bubble's header carries the date and time it began (`Sat Dec 19 · 8:50 PM`, with the year added outside the current year; `fmtDate` in app.js). A MIST bubble is one reply but many API turns (an agentic run can take an hour), so every text block, step group and step card after the bubble's first element also carries the date and time it began, with seconds (`stampTurn` in app.js). The stamp is a `data-ts` attribute that CSS draws, because a streaming text block's innerHTML is rebuilt on every delta and the step labels are rewritten as cards arrive. Condensed history already has one `mist_msg` bubble per API turn, so it needs nothing extra.
 
 ### Bookmarks
 
