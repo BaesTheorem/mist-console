@@ -757,6 +757,14 @@ details.tool[open] > summary.tool-head::before { content: "expand_more"; }
   content: "check"; font-family: "Material Symbols Sharp";
   font-size: 14px; line-height: 1; color: var(--teal); text-transform: none; letter-spacing: normal;
 }
+/* older model versions fold under one row (app.js splitOlderModels) */
+.model-older { border-top: 1px solid var(--line); margin-top: 4px; }
+.model-older > summary { padding: 7px 12px 7px 35px; cursor: pointer; color: var(--dim); font-size: 11px;
+  list-style: none; }
+.model-older > summary::-webkit-details-marker { display: none; }
+.model-older > summary::after { content: " ▸"; }
+.model-older[open] > summary::after { content: " ▾"; }
+.model-older > summary:hover { color: var(--teal); }
 .modelnote { padding: 8px 12px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px; }
 
 /* text-size stepper (settings): −  100%  +  — flat/sharp, same chip language as

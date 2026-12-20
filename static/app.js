@@ -3961,13 +3961,49 @@ function renderModelCard() {
                                     && !live.some((l) => strip(l.resolved || "") === strip(m.id)));
     rows = live.concat(extra.map((m) => Object.assign({}, m, { desc: "new in the updated CLI · switching restarts this chat" })));
   }
-  rows.forEach((m) => {
+  const mkRow = (m) => {
     const row = el("div", "modelrow" + (m.id === cur ? " sel" : ""), esc(m.label)
       + (m.desc ? '<span class="flag-code">' + esc(m.desc) + "</span>" : ""));
     if (m.desc) row.style.flexWrap = "wrap";
     row.addEventListener("click", () => selectModel(m));
-    list.appendChild(row);
+    return row;
+  };
+  const { latest, older } = splitOlderModels(rows);
+  latest.forEach((m) => list.appendChild(mkRow(m)));
+  if (older.length) {
+    const box = el("details", "model-older");
+    box.appendChild(el("summary", null, "older models (" + older.length + ")"));
+    older.forEach((m) => box.appendChild(mkRow(m)));
+    // a chat that runs an older model opens the section, so its check mark shows
+    if (older.some((m) => m.id === cur)) box.open = true;
+    list.appendChild(box);
+  }
+}
+/* Newest version per model family on top, the rest behind "older models".
+   The family and version come from the resolved id (claude-<family>-<major>[-<minor>],
+   a trailing 8-digit date and a [1m] suffix ignored), so a new family or a new
+   version needs no code change: its newest release is current by this rule.
+   A row with no parseable id (Default, an alias the CLI did not resolve) stays on top. */
+function modelVersion(m) {
+  const id = String(m.resolved || m.id || "").replace(/\[[^\]]*\]$/, "");
+  const r = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);
+  return r ? { family: r[1], major: +r[2], minor: r[3] ? +r[3] : 0 } : null;
+}
+function splitOlderModels(rows) {
+  const best = new Map();   // family -> newest [major, minor]
+  rows.forEach((m) => {
+    const v = modelVersion(m);
+    if (!v) return;
+    const b = best.get(v.family);
+    if (!b || v.major > b[0] || (v.major === b[0] && v.minor > b[1])) best.set(v.family, [v.major, v.minor]);
   });
+  const latest = [], older = [];
+  rows.forEach((m) => {
+    const v = modelVersion(m);
+    const b = v && best.get(v.family);
+    (b && (v.major !== b[0] || v.minor !== b[1]) ? older : latest).push(m);
+  });
+  return { latest, older };
 }
 async function selectModel(m) {
   $("#modelCard").hidden = true;

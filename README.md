@@ -214,6 +214,8 @@ A live number carries its age. `markStale(el, ageS, limitS, what)` dims a badge 
 
 The model card refetches `/config` on every open, so a model the CLI update added shows without a page reload. A live chat lists its backend's own catalog; models from the binary scan that the catalog lacks are added with the note "new in the updated CLI". `set_model` on a backend that started before the binary changed restarts it under the new CLI (`--resume` keeps the context) instead of a live switch. When a turn runs, that restart waits for the next message, and the old process switches by its own catalog for the remainder of the turn (see Live switching). `/sessions/<sid>/models` reports `outdated` for that case.
 
+The card shows only the newest version of each model family. The other versions go in a collapsed **older models** section (`splitOlderModels` in app.js). The family and version come from the resolved model id (`claude-<family>-<major>[-<minor>]`), so a new family or version needs no code change. Rows with no id that the rule can parse (Default, for example) stay at the top. When the chat runs an older model, the section opens so that its check mark shows.
+
 ## Look: theme, font, text size
 
 Settings carries three appearance controls, all persisted **twice** — localStorage
