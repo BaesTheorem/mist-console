@@ -13,7 +13,7 @@ client = app.app.test_client()
 OLD = """---
 name: "news-briefing"
 description: "Writes today's note."
-model: claude-opus-5-5[1m]
+model: claude-opus-5-6[1m]
 fallback_model: none
 postcheck: news/bin/news-gate ensure
 probe_hosts: api.anthropic.com
@@ -46,7 +46,7 @@ def test_a_save_keeps_the_keys_that_the_runner_reads(tmp_path, monkeypatch):
     assert r.status_code == 200 and r.get_json()["ok"] is True
     text = sk.read_text()
     head, body = text[3:].split("\n---", 1)
-    assert "model: claude-opus-5-5[1m]" in head
+    assert "model: claude-opus-5-6[1m]" in head
     assert "fallback_model: none" in head
     assert "postcheck: news/bin/news-gate ensure" in head
     assert "probe_hosts: api.anthropic.com" in head

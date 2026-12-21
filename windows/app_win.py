@@ -219,9 +219,9 @@ _MODEL_TOKEN = re.compile(rb"claude-(?:fable|opus|sonnet|haiku)-[0-9][0-9-]*")
 FALLBACK_MODELS = [
     {"id": "", "label": "Default"},
     {"id": "claude-fable-5-1", "label": "Fable 5.1"},
-    {"id": "claude-opus-5-5[1m]", "label": "Opus 5.5 (1M)"},
-    {"id": "claude-opus-5-5", "label": "Opus 5.5"},
-    {"id": "claude-sonnet-5-5", "label": "Sonnet 5.5"},
+    {"id": "claude-opus-5-6[1m]", "label": "Opus 5.6 (1M)"},
+    {"id": "claude-opus-5-6", "label": "Opus 5.6"},
+    {"id": "claude-sonnet-5-6", "label": "Sonnet 5.6"},
     {"id": "claude-haiku-4-5-20251001", "label": "Haiku 4.5"},
 ]
 
