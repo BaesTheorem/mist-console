@@ -90,8 +90,14 @@ function setRootVar(name, value) {
 // Auto-grow the composer to fit its text, capped at 200px. Show the scrollbar
 // ONLY once we hit that cap. Without this, WebKit's custom (non-overlay)
 // scrollbar reserves a gutter even on a single line that already fits.
+// On a phone the buttons leave the field approximately 200px, so a draft that
+// wraps there gets the full row and the buttons move below it (.wide). The
+// test always measures the narrow layout, so the two cannot alternate.
 function growInput() {
+  const comp = $("#composer");
+  comp.classList.remove("wide");
   input.style.height = "auto";
+  if (isPhone() && input.value && input.scrollHeight > 50) comp.classList.add("wide");
   const capped = input.scrollHeight > 200;
   input.style.height = Math.min(input.scrollHeight, 200) + "px";
   input.style.overflowY = capped ? "auto" : "hidden";
@@ -240,6 +246,7 @@ function updateJumpBtn() {
   new MutationObserver(later).observe(meta, { childList: true, characterData: true, subtree: true });
   PHONE_MQ.addEventListener("change", later);
 })();
+PHONE_MQ.addEventListener("change", () => growInput());   // .wide is for the phone layout only
 
 // Track the composer's height too (it grows to ~220px with a multi-line draft).
 // The fixed overlays that sit above it (#usage, #bgMonitor) anchor to

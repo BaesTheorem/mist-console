@@ -2010,6 +2010,16 @@ details.subagent .sub-body .md + .md { margin-top: 6px; }
 
 /* --- prompt suggestion: a Tab hint while the composer is empty --- */
 #composer.has-suggest #input::placeholder { color: var(--teal); opacity: .8; }
+/* touch and phone: the suggestion is a row above the field, a tap takes it */
+#composer.has-chip { flex-wrap: wrap; }
+#composer.has-chip #input { min-width: 0; }
+#suggestChip {
+  order: -2; flex: 1 0 100%; min-height: 44px; box-sizing: border-box; padding: 10px 12px;
+  text-align: left; font: inherit; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere;
+  color: var(--teal); background: transparent; border: 1px solid var(--line); cursor: pointer;
+}
+#suggestChip:active { background: var(--md-sys-color-surface-container-high); }
+#suggestChip[hidden] { display: none; }
 
 /* --- a mod's tree --- */
 .mod-tree { font-size: 12px; line-height: var(--mod-row); }
@@ -2276,6 +2286,10 @@ body.pane-open.voice-open #usage { right: calc(232px + var(--pane-w, 380px) + 20
   #composer { align-items: flex-end; }
   #composer #fileBtn, #composer #voiceBtn, #composer #sendBtn { width: 44px; height: 44px; flex: 0 0 44px; }
   #input { min-height: 44px; box-sizing: border-box; padding: 11px 12px; }
+  /* a draft that wraps gets the full row; the buttons go below it (growInput) */
+  #composer.wide { flex-wrap: wrap; }
+  #composer.wide #input { order: -1; flex: 1 0 100%; min-width: 0; }
+  #composer.wide #fileBtn { margin-right: auto; }
   #composer:not(.has-text) #sendBtn[data-mode="send"] { display: none; }
   #composer.has-text #voiceBtn:not([aria-pressed="true"]) { display: none; }
   #composer.busy #voiceBtn:not([aria-pressed="true"]) { display: none; }

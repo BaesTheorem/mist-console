@@ -629,7 +629,7 @@ Routes: `POST /sessions/<id>/ui/attach|render|press|input|select|panes|pane-show
 ## Other CLI features wired in alongside mods
 
 - **Dialogs** (`request_user_dialog`). `initialize` now declares `supportedDialogKinds: ["refusal_fallback_prompt"]`, so an API refusal offers **Retry on &lt;fallback&gt; / Edit prompt / Cancel** as a card (and banner buttons) instead of ending in the refusal error. A kind the Console did not declare is deliberately left unanswered, as the protocol requires; the CLI settles it on its own deadline.
-- **Prompt suggestions** (`--prompt-suggestions`, on by default under settings → claude flags): the predicted next prompt shows as the composer placeholder while it is empty; **Tab** takes it. A mod's `$.prompt.suggest` lands in the same slot.
+- **Prompt suggestions** (`--prompt-suggestions`, on by default under settings → claude flags): the predicted next prompt shows as the composer placeholder while it is empty; **Tab** takes it. On a phone or another touch screen it shows as a row above the field, and a tap takes it. A mod's `$.prompt.suggest` lands in the same slot.
 - **Hook events** (`--include-hook-events`): each turn gets one collapsed "N hooks" card listing `hook_response`s; a failed hook (the guard hook's denials, for one) turns it amber and shows the stderr.
 - **Subagent text** (`--forward-subagent-text`): a subagent's own messages, which carry `parent_tool_use_id`, no longer touch the main bubble; they collect in a "subagent" fold inside the Agent tool card.
 - **Permission modes** `auto` and `dontAsk` join the picker (`manual` is the CLI's alias of default).
@@ -817,6 +817,8 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Links to other sites | open in the default browser from every frame: the transcript, a PDF embed, an HTML preview (`navpolicy.py`, applied in the navigation delegate by `_route_foreign_links` in desktop.py; `link:` lines in desktop.log) | the shell sends a clicked link to Safari (`ConsoleWebView.swift`); a link inside a PDF frame is not yet checked on the phone |
 | HTML preview | sandboxed frame, plus "Open in browser" | sandboxed frame only (Safari has no cookie) |
 | Bluetooth from chat tools | the Mac's radio, granted to the Console | same: a phone chat's tools run on the Mac, so they reach devices near the Mac, not the phone |
+| Prompt suggestion | placeholder in the empty field, Tab takes it | a row above the field, a tap takes it (`#suggestChip`) |
+| Long draft | the field grows to 200px between the buttons | the same limit, and a draft that wraps gets the full row with the buttons below it (`#composer.wide`) |
 | Conversation mode | column beside the chat | gap: the pane is hidden on phones |
 | Mod panes | dock beside the chat | gap: the dock is hidden on phones |
 | Repo switching | repo badge | gap: needs a folder picker |

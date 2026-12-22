@@ -213,9 +213,21 @@
     const comp = $("#composer");
     const st = s ? state(s) : null;
     const show = st && st.suggestion && !input.value;
-    const ph = show ? "⇥ Tab:  " + st.suggestion : DEFAULT_PLACEHOLDER;
+    // No Tab key on a phone, and the field is too narrow for a sentence: there
+    // the suggestion is a row above the field, and a tap takes it.
+    const asRow = !!show && (isTouch() || isPhone());
+    const chip = $("#suggestChip");
+    if (chip) {
+      if (asRow && chip.textContent !== st.suggestion) chip.textContent = st.suggestion;
+      if (chip.hidden === asRow) {
+        chip.hidden = !asRow;
+        if (comp) comp.classList.toggle("has-chip", asRow);
+        if (s && !s._replaying) s.scroll();   // the row takes height from the log: a reader at the end stays there
+      }
+    }
+    const ph = show && !asRow ? "⇥ Tab:  " + st.suggestion : DEFAULT_PLACEHOLDER;
     if (input.placeholder !== ph) input.placeholder = ph;   // an unchanged write still relaid the page out on every switch
-    if (comp) comp.classList.toggle("has-suggest", !!show);
+    if (comp) comp.classList.toggle("has-suggest", !!show && !asRow);
   }
   function acceptSuggestion() {
     const s = activeId && sessions.get(activeId);
@@ -231,6 +243,13 @@
     return true;
   }
   if (input) input.addEventListener("input", () => { const s = activeId && sessions.get(activeId); if (s) paintSuggestion(s); });
+  (function () {
+    const chip = $("#suggestChip");
+    if (!chip) return;
+    chip.addEventListener("mousedown", (e) => e.preventDefault());   // an open keyboard stays open
+    chip.addEventListener("click", acceptSuggestion);
+    PHONE_MQ.addEventListener("change", () => paintSuggestion(activeId && sessions.get(activeId)));
+  })();
 
   /* ------------------------------------------------------------------ */
   /* engine-originated asks (ui_copy, ui_prompt_read / fill / suggest)  */
