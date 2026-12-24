@@ -15,7 +15,8 @@ past the bubble's `ts` is the one made for that very message. No index entry
 (older chats, an over-sized file) falls back to the live file.
 
 INVARIANTS
-- `safe_path` is the single allowlist for anything /file serves; SNAP_DIR is in it.
+- `safe_path` is the single allowlist for anything /file serves; SNAP_DIR and
+  SKETCH_DIR are in it.
 - MEDIA_ROOTS serve only MEDIA_ROOT_EXTS; other files there return None.
 - Snapshot files are immutable: same content -> same name, never rewritten.
 - The index only ever grows; entries are appended in recording order.
@@ -35,6 +36,8 @@ DATA_DIR = (os.environ.get("MIST_CONSOLE_DATA_DIR")
             or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
 SNAP_DIR = os.path.join(DATA_DIR, "embeds")
 INDEX_PATH = os.path.join(SNAP_DIR, "index.jsonl")
+# Sketches sent from the Sketch pane (sketch.py): a picture and its strokes.
+SKETCH_DIR = os.path.join(DATA_DIR, "sketches")
 
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"}
@@ -61,7 +64,7 @@ INLINE_EXTS = MEDIA_EXTS | {".pdf"}
 # one of the roots and localhost is reachable cross-origin from a browser.
 SECRET_EXTS = {".env", ".pem", ".key", ".p12", ".keychain"}
 ROOTS = [os.path.realpath(os.path.expanduser(p)) for p in (
-    "~/Downloads", "~/Exobrain/Attachments", "~/Documents/Exobrain harness", SNAP_DIR)]
+    "~/Downloads", "~/Exobrain/Attachments", "~/Documents/Exobrain harness", SNAP_DIR, SKETCH_DIR)]
 # Media-only roots: MIST builds in many project folders (~/Documents/<repo>)
 # and renders into the vault, and an embed from there showed as a broken
 # image (the rule lived only in memory notes and kept being missed). Under

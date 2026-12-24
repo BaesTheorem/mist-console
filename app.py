@@ -35,6 +35,7 @@ import remote
 import retention
 import search as chat_search
 import share
+import sketch
 import transcript
 import voice
 import bridge
@@ -798,12 +799,12 @@ def _fit_image(raw, ext, limit):
     return data, out_ext
 
 
-def _save_pasted_image(data_url):
-    """Decode a `data:image/...;base64,...` URL to a file under tmp/images,
-    downscaling to stay under the 5 MB API ceiling. None on miss."""
-    m = _DATAURL_RE.match((data_url or "").strip())
+def _decode_image(data_url):
+    """A `data:image/...;base64,...` URL as (bytes, ext), downscaled to stay
+    under the 5 MB API ceiling. (None, None) on miss."""
+    m = _DATAURL_RE.match((data_url or "").strip() if isinstance(data_url, str) else "")
     if not m:
-        return None
+        return None, None
     ext = m.group(1).lower()
     if ext == "jpg":
         ext = "jpeg"
@@ -811,10 +812,16 @@ def _save_pasted_image(data_url):
         import base64
         raw = base64.b64decode(m.group(2))
     except Exception:
-        return None
+        return None, None
     if not raw or len(raw) > _IMG_DECODE_MAX:
-        return None
-    raw, ext = _fit_image(raw, ext, _IMG_LIMIT)
+        return None, None
+    return _fit_image(raw, ext, _IMG_LIMIT)
+
+
+def _save_pasted_image(data_url):
+    """Decode a `data:image/...;base64,...` URL to a file under tmp/images,
+    downscaling to stay under the 5 MB API ceiling. None on miss."""
+    raw, ext = _decode_image(data_url)
     if not raw:
         return None
     os.makedirs(_PASTE_DIR, exist_ok=True)
@@ -2288,7 +2295,29 @@ def send(sid):
         raw_imgs = [body.get("image"), *raw_imgs]
     if len(raw_imgs) > _IMG_MAX_COUNT:
         return jsonify({"ok": False, "error": "image", "too_many": _IMG_MAX_COUNT})
-    image_paths = [_save_pasted_image(d) for d in raw_imgs]
+    # `sketches` marks the images that came from the Sketch pane and carries
+    # their strokes: [{"i": index in `images`, "strokes": [...], "page": {...}}].
+    # Those go to the sketch store (durable, with a strokes file beside the
+    # picture); every other image is a paste, as before.
+    sketch_docs = sketch.send_field(body.get("sketches"), len(raw_imgs),
+                                    offset=1 if body.get("image") else 0)
+    image_paths, sketches_saved = [], []
+    for i, d in enumerate(raw_imgs):
+        if i not in sketch_docs:
+            image_paths.append(_save_pasted_image(d))
+            continue
+        raw, ext = _decode_image(d)
+        if not raw:
+            image_paths.append(None)
+            continue
+        try:
+            saved = sketch.store(raw, ext, sketch_docs[i])
+        except OSError as e:
+            logging.getLogger("mist.sketch").warning("sketch not stored: %s", e)
+            image_paths.append(None)
+            continue
+        sketches_saved.append(saved)
+        image_paths.append(saved["path"])
     if not all(image_paths):
         # Never send the text alone when an image was dropped: the reply would
         # answer a message the user did not write. The front end restores both.
@@ -2306,15 +2335,96 @@ def send(sid):
     held = s.context_gate()
     if held:
         return jsonify({"ok": False, "held": True, "pct": s.context_pct, "reason": held})
+    # MIST's copy of the message names the sketch files, so a later turn can
+    # open them again. The chat shows what Alex typed and the picture.
+    note = sketch.note(sketches_saved) if sketches_saved else None
+    if sketches_saved and not text and not s.title:
+        s.title = "Sketch"   # an image-only send would title the chat "Screenshot"
     if body.get("voice") and text:
         # A spoken turn: the chat shows what was said; the model also gets the
         # spoken-reply hint (voice.VOICE_HINT) so the answer suits the ear.
-        ok = s.send(text + "\n\n" + voice.VOICE_HINT, image_paths=image_paths, display=text)
+        ok = s.send(text + "\n\n" + voice.VOICE_HINT, image_paths=image_paths, display=text, note=note)
     else:
-        ok = s.send(text, image_paths=image_paths)
+        ok = s.send(text, image_paths=image_paths, note=note)
     _touch(s)   # the first send titles the chat
     _save_meta()
-    return jsonify({"ok": ok, "title": s.title})
+    return jsonify({"ok": ok, "title": s.title,
+                    "sketches": [x["id"] for x in sketches_saved] or None})
+
+
+# ---- the Sketch pane (sketch.py) ---------------------------------------------
+_SKETCH_ORIENTS = ("portrait", "landscape-left", "landscape-right", "portrait-flipped")
+
+
+@app.route("/sketch/status")
+def sketch_status():
+    """What the pane shows before any pen line arrives. ?device=1 adds the
+    battery and wake state (one adb round trip, cached for 20 s)."""
+    out = sketch.HUB.snapshot()
+    out["local"] = remote.is_local(request)
+    if request.args.get("device"):
+        out["device"] = sketch.device_info()
+    return jsonify(out)
+
+
+@app.route("/sketch/stream")
+def sketch_stream():
+    """The pen, live (SSE). Each message is a JSON array of the lines that
+    were waiting, so a burst of samples costs one message, not one each.
+    The first subscriber starts the engine; it stops a short time after the
+    last one leaves (sketch.PenHub)."""
+    q = sketch.HUB.subscribe()
+
+    def gen():
+        try:
+            yield "retry: 2000\n\n"
+            while True:
+                try:
+                    batch = [q.get(timeout=15)]
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                try:
+                    while len(batch) < 240:
+                        batch.append(q.get_nowait())
+                except queue.Empty:
+                    pass
+                yield "data: " + json.dumps(batch, separators=(",", ":")) + "\n\n"
+        except GeneratorExit:
+            pass
+        finally:
+            sketch.HUB.unsubscribe(q)
+
+    return Response(gen(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                             "Connection": "keep-alive"})
+
+
+@app.route("/sketch/page")
+def sketch_page():
+    """The Supernote's screen as it is now, as a PNG (about one second)."""
+    try:
+        data, info = sketch.HUB.grab()
+    except RuntimeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    resp = Response(data, mimetype="image/png")
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Sketch-Size"] = f"{info.get('w')}x{info.get('h')}"
+    return resp
+
+
+@app.route("/sketch/tablet", methods=["POST"])
+def sketch_tablet():
+    """Tablet mode: the pen moves this Mac's pointer. Body: {on, orient, fit}.
+    Only a request from this Mac may switch it: it hands the pointer to a
+    device, and that is not a decision for a phone on the tunnel."""
+    if not remote.is_local(request):
+        return jsonify({"ok": False, "error": "tablet mode is switched on the Mac"}), 403
+    body = request.get_json(silent=True) or {}
+    orient = body.get("orient") if body.get("orient") in _SKETCH_ORIENTS else None
+    fit = body.get("fit") if body.get("fit") in ("display", "tablet") else None
+    ok = sketch.HUB.set_tablet(bool(body.get("on")), orient, fit)
+    return jsonify({"ok": ok, **({} if ok else {"error": "the pen engine is not running"})})
 
 
 # ---- remote access routes ------------------------------------------------------

@@ -26,6 +26,10 @@ os.environ["MIST_CONSOLE_DATA_DIR"] = tempfile.mkdtemp(prefix="mist-console-test
 # the whole machine. An app imported by a test reads them and changes nothing.
 os.environ["MIST_OPS_READONLY"] = "1"
 os.environ["MIST_NOTIFY_POLICY_DIR"] = tempfile.mkdtemp(prefix="mist-console-tests-policy-")
+# The Sketch pane's engine (sketch.py) reads a real Supernote and can move the
+# Mac's pointer. Empty means "no engine": a test that needs one hands the hub a
+# stand-in (tests/fake_snpen.py).
+os.environ["MIST_SNPEN_DIR"] = ""
 
 
 def pytest_collection_finish(session):  # noqa: ARG001
@@ -36,6 +40,10 @@ def pytest_collection_finish(session):  # noqa: ARG001
         if folder and os.path.realpath(folder) == LIVE_DATA:
             pytest.exit(f"{name}.DATA_DIR is the live data folder ({LIVE_DATA}); "
                         "no test may run on it", returncode=3)
+    sketch = sys.modules.get("sketch")
+    if sketch is not None and sketch.engine_dir() is not None:
+        pytest.exit("sketch.engine_dir() names a real pen engine; MIST_SNPEN_DIR must be "
+                    "empty before any test runs", returncode=3)
     app = sys.modules.get("app")
     if app is not None and not getattr(getattr(app, "OPS", None), "readonly", True):
         pytest.exit("app.OPS can change real launchd jobs; MIST_OPS_READONLY must be set "

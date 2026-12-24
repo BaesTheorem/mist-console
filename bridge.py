@@ -2565,9 +2565,12 @@ class ClaudeSession:
                 self._subscribers.remove(q)
 
     # ---- public api --------------------------------------------------------
-    def send(self, text, image_path=None, url=None, kind=None, display=None, image_paths=None):
+    def send(self, text, image_path=None, url=None, kind=None, display=None, image_paths=None,
+             note=None):
         """`kind` marks a Console control message (pause / resume): it is shown
-        as `display` in a control chip and never titles the chat."""
+        as `display` in a control chip and never titles the chat. `note` goes
+        after the text in the model's copy only (the file paths of a sketch):
+        the chat and the title do not show it."""
         # A switch that needed a new backend waited for the turn to end. This
         # send starts a turn, so the old backend stops first and the new one
         # (below) gets the message. In the middle of a turn nothing happens.
@@ -2586,6 +2589,8 @@ class ClaudeSession:
         if url:
             full = (text + "\n\n" if text else "") + f"[Current page: {url}]"
             display = (text + "\n" if text else "") + f"🔗 {url}"
+        if note:
+            full = (full + "\n\n" if full else "") + note
         content = [{"type": "text", "text": full or "(see attachment)"}]
         paths = [p for p in [image_path, *(image_paths or [])] if p and os.path.exists(p)]
         imgs_for_display = []
