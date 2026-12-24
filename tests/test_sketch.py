@@ -355,3 +355,45 @@ def test_tablet_mode_is_refused_from_another_machine(hub, monkeypatch):
     monkeypatch.setattr(app.remote, "authorized", lambda _req: True)
     r = client.post("/sketch/tablet", json={"on": True})
     assert r.status_code == 403 and h._proc is None
+
+
+# ---- the page wiring ---------------------------------------------------------------
+
+STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+
+
+def _read(name):
+    with open(os.path.join(STATIC, name), encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def test_the_page_loads_the_pane_after_the_script_it_calls_into():
+    html = _read("index.html")
+    assert 'id="sketchPane"' in html and 'id="sketchBtn"' in html
+    assert html.index('src="app.js"') < html.index('src="sketch.js"')
+
+
+def test_a_send_asks_the_pane_for_the_strokes_of_its_sketches():
+    js = _read("app.js")
+    assert "SKETCH.sendExtra(images)" in js
+    # The pane answers with the field the send route reads.
+    assert "{ sketches: out }" in _read("sketch.js")
+
+
+def test_the_phone_gets_the_pane_from_the_chat_sheet_and_not_from_the_composer():
+    css, js = _read("style.css"), _read("app.js")
+    assert "#bookmarksBtn, #sketchBtn { display: none; }" in css
+    assert 'R("draw", "Sketch", () => SKETCH.open()' in js
+    # A stroke that starts at a screen edge must not open the chat list or the artifacts drawer.
+    assert js.count("#sketchPane") >= 1 and "#sketchPane" in _read("artifacts.js")
+
+
+def test_the_artifacts_drawer_takes_a_stored_sketch_and_no_other_user_image():
+    import re
+    m = re.search(r"const SKETCH_PATH = /(.+)/i;", _read("artifacts.js"))
+    assert m
+    pattern = re.compile(m.group(1).replace("\\/", "/"), re.I)
+    stored = os.path.join("/x/data/sketches", sketch.new_id(1_800_000_000) + ".png")
+    assert pattern.search(stored)
+    assert not pattern.search("/x/tmp/images/paste-1766000000000-abc123.png")
+    assert not pattern.search("/x/data/sketches/notes.png")

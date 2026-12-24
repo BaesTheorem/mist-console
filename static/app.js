@@ -5713,7 +5713,9 @@ function sendActive() {
   const a = sessions.get(activeId);
   a.draft = "";
   if (window.VOICE && VOICE.on) VOICE.stopSpeaking(true);   // a typed turn cuts her off like a spoken one
-  a.send(text, images);
+  // Images that came from the Sketch pane carry their strokes (sketch.js), so
+  // the server stores them as sketches and not as pastes.
+  a.send(text, images, true, window.SKETCH ? SKETCH.sendExtra(images) : null);
 }
 
 /* ---------- composer image attachment (paste / drag-drop) ----------
@@ -8425,7 +8427,8 @@ $("#shareClose").addEventListener("click", () => { $("#shareCard").hidden = true
     zr = rectScale();
     if (!isOpen() && t.clientX > EDGE * zr) return;
     if (isOpen() && !(rail.contains(e.target) || e.target === backdrop)) return;
-    if (e.target.closest && e.target.closest("input, textarea, select")) return;
+    // a stroke that starts at the edge of the sketch page is ink, not a drawer swipe
+    if (e.target.closest && e.target.closest("input, textarea, select, #sketchPane")) return;
     if (!isOpen() && scrollsSideways(e.target)) return;
     mode = "pending";
     startX = t.clientX; startY = t.clientY; width = railWidth();
@@ -8618,6 +8621,8 @@ function openChatSheet() {
     if ($("#fleet") && !$("#fleet").hidden) {
       c.appendChild(R("manufacturing", "Running", () => openFleetCard(anchor), { value: String(_fleetCount(_fleet)), chevron: true }));
     }
+    // the Sketch pane has no composer button on a phone: it opens from here, full screen
+    if (window.SKETCH) c.appendChild(R("draw", "Sketch", () => SKETCH.open(), { value: "draw for MIST", chevron: true }));
     const grid = el("div", "sh-grid");
     const cell = (icon, label, run) => {
       const b = el("button", null, '<span class="msi">' + icon + "</span>" + esc(label));

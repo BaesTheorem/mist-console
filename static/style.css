@@ -1628,7 +1628,7 @@ details.tool[open] > summary.tool-head::before { content: "expand_more"; }
 }
 /* composer: icons pin to the bottom as the textarea grows */
 #composer { align-items: flex-end; }
-#shareBtn, #bookmarksBtn, #fileBtn {
+#shareBtn, #bookmarksBtn, #fileBtn, #sketchBtn {
   --md-icon-button-state-layer-width: 38px;
   --md-icon-button-state-layer-height: 38px;
   --md-icon-button-icon-size: 20px;
@@ -2282,7 +2282,7 @@ body.pane-open.voice-open #usage { right: calc(232px + var(--pane-w, 380px) + 20
   #mid:not(.rail-open) #tabrail:not(.dragging) { visibility: hidden; transition: transform .2s ease, visibility 0s linear .2s; }
 
   /* composer */
-  #bookmarksBtn { display: none; }
+  #bookmarksBtn, #sketchBtn { display: none; }   /* Sketch opens from the chat sheet on a phone */
   #composer { align-items: flex-end; }
   #composer #fileBtn, #composer #voiceBtn, #composer #sendBtn { width: 44px; height: 44px; flex: 0 0 44px; }
   #input { min-height: 44px; box-sizing: border-box; padding: 11px 12px; }
@@ -2396,3 +2396,104 @@ body.pane-open.voice-open #usage { right: calc(232px + var(--pane-w, 380px) + 20
 #fleetBody .fl-stop { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 18px; padding: 0; }
 #fleetBody .fl-stop:hover { color: var(--err); }
 @media (max-width: 760px) { #fleetCard { left: 8px; right: 8px; width: auto; } }
+
+/* --- the Sketch pane (sketch.js) ---
+   A column beside the chat: the page, its tools, the tablet switch, and the
+   two ways out (attach, send). Same vocabulary as the voice pane: hairlines,
+   no radius, no shadows. The page is paper white in every theme, because what
+   is on it is what MIST gets; marks that sit on the paper (the hover ring, the
+   hint) have fixed colors for that reason. */
+:root { --sketch-w: 400px; }
+@media (max-width: 1180px) { :root { --sketch-w: 330px; } }
+#sketchPane {
+  width: var(--sketch-w); flex: 0 0 var(--sketch-w); min-width: 0; min-height: 0;
+  border-left: 1px solid var(--teal); background: var(--md-sys-color-surface-container-low);
+  display: flex; flex-direction: column;
+}
+#sketchPane[hidden] { display: none; }
+#sketchPane.drop { outline: 1px dashed var(--teal); outline-offset: -4px; }
+#sketchPane .sk-head { align-items: center; gap: 10px; }
+.sk-link { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-link::before { content: ""; width: 6px; height: 6px; flex: none; background: var(--dim); }
+#sketchPane[data-link="usb"] .sk-link::before, #sketchPane[data-link="wifi"] .sk-link::before { background: var(--ok); }
+#sketchPane[data-link="waiting"] .sk-link::before { background: var(--warn); }
+.sk-stage {
+  flex: 1; min-height: 0; padding: 12px; display: flex; align-items: center; justify-content: center;
+  container-type: size;
+}
+/* The page keeps its shape and fills the stage as far as it fits ("contain"). */
+.sk-page {
+  position: relative; flex: none; overflow: hidden;
+  width: min(100cqw, 100cqh * var(--sk-ar, 0.75)); aspect-ratio: 3 / 4;
+  background: #fff; outline: 1px solid var(--line);
+  cursor: crosshair; touch-action: none; -webkit-user-select: none; user-select: none;
+}
+.sk-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.sk-cursor {
+  position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; box-sizing: border-box;
+  border: 1.5px solid #0a7f78; border-radius: 50%; pointer-events: none;
+}
+.sk-cursor.down { background: #0a7f78; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; }
+.sk-cursor[hidden], .sk-hint[hidden], .sk-note[hidden], .sk-tablet[hidden], .sk-link[hidden] { display: none; }
+.sk-hint {
+  position: absolute; left: 12%; right: 12%; top: 42%; text-align: center; pointer-events: none;
+  color: #7b8088; font-size: 12px; line-height: 1.5; text-wrap: balance;
+}
+.sk-hint.tablet { top: 0; left: 0; right: 0; padding: 10px 12px; background: #fff4e5; color: #8a4b00; border-bottom: 1px solid #e2b877; }
+.sk-note { padding: 6px 12px; font-size: 11.5px; line-height: 1.45; color: var(--warn); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.sk-note.good { color: var(--ok); }
+.sk-tools, .sk-tablet, .sk-actions { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.sk-tools { border-top: 1px solid var(--line); }
+.sk-tablet { padding-top: 0; }
+.sk-actions { border-top: 1px solid var(--line); padding-bottom: 12px; }
+.sk-spacer { flex: 1; }
+.sk-ib {
+  width: 30px; height: 30px; flex: none; display: grid; place-items: center; padding: 0;
+  border: 1px solid transparent; color: var(--dim); background: transparent; cursor: pointer;
+}
+.sk-ib .msi { font-size: 18px; }
+.sk-ib:hover:not(:disabled) { color: var(--teal); border-color: var(--teal); }
+.sk-tb {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 10px; min-height: 30px;
+  border: 1px solid var(--line); color: var(--text); background: transparent;
+  font-family: var(--mono); font-size: 11.5px; white-space: nowrap; cursor: pointer;
+}
+.sk-tb .msi { font-size: 16px; }
+.sk-tb:hover:not(:disabled) { color: var(--teal); border-color: var(--teal); }
+.sk-tb.primary { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); border-color: var(--md-sys-color-primary); }
+.sk-tb.primary:hover:not(:disabled) { color: var(--md-sys-color-on-primary); filter: brightness(1.08); }
+.sk-tb.on { color: var(--warn); border-color: var(--warn); }
+.sk-ib:disabled, .sk-tb:disabled { opacity: .38; cursor: default; }
+.sk-actions .sk-tb { flex: 1; }
+.sk-inks { display: inline-flex; gap: 7px; margin-left: 6px; }
+.sk-ink { width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); background: var(--ink); cursor: pointer; }
+.sk-ink.on { outline: 1px solid var(--teal); outline-offset: 2px; }
+.sk-tablet select {
+  flex: 1; min-width: 0; padding: 5px 6px; border: 1px solid var(--line); border-radius: 0;
+  background: var(--md-sys-color-surface-container-low); color: var(--dim); font-family: var(--mono); font-size: 11px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sk-tb.busy .msi { animation: sk-busy .9s ease-in-out infinite alternate; }
+}
+@keyframes sk-busy { from { opacity: .25; } to { opacity: 1; } }
+#sketchBtn { position: relative; }
+#sketchBtn[aria-pressed="true"] { --md-icon-button-icon-color: var(--teal); }
+/* tablet mode outlives the pane: its mark stays on the composer button */
+#sketchBtn.tablet::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; background: var(--warn); pointer-events: none; }
+/* keep the usage line clear of the pane, alone and beside the other panes */
+body.sketch-open #usage { right: calc(var(--sketch-w) + 20px); }
+body.sketch-open.voice-open #usage { right: calc(var(--sketch-w) + 232px + 20px); }
+body.sketch-open.pane-open #usage { right: calc(var(--sketch-w) + var(--pane-w, 380px) + 20px); }
+body.sketch-open.pane-open.voice-open #usage { right: calc(var(--sketch-w) + 232px + var(--pane-w, 380px) + 20px); }
+/* A phone: the pane is the whole screen, above the chat, and the page is
+   drawn on with a finger. No pen link and no tablet switch there. */
+@media (max-width: 760px) {
+  #sketchPane {
+    position: fixed; inset: 0; z-index: 40; width: auto; border-left: 0;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sk-ib { width: 40px; height: 40px; }
+  .sk-tb { min-height: 40px; font-size: 13px; }
+  .sk-ink { width: 26px; height: 26px; }
+  #skGrab { display: none; }
+}

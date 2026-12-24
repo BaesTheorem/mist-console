@@ -55,6 +55,9 @@ MAX_SKETCHES_PER_SEND = 20
 
 # ---- the store -----------------------------------------------------------------
 
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
 def _num(v, lo, hi, nd):
     try:
         f = float(v)
@@ -69,7 +72,7 @@ def clean_strokes(raw):
     """The strokes of a request as plain bounded data, or [].
 
     A stroke is {"src": "pen" | "pointer", "pts": [[u, v, pressure, t_ms], ...]}
-    with u, v as fractions of the page.
+    with u, v as fractions of the page, and "color" when the ink is not black.
     """
     out, points = [], 0
     for st in raw if isinstance(raw, list) else ():
@@ -90,7 +93,11 @@ def clean_strokes(raw):
             if points >= MAX_POINTS:
                 break
         if pts:
-            out.append({"src": "pen" if st.get("src") == "pen" else "pointer", "pts": pts})
+            stroke = {"src": "pen" if st.get("src") == "pen" else "pointer", "pts": pts}
+            color = st.get("color")
+            if isinstance(color, str) and _COLOR.match(color) and color.lower() != "#111111":
+                stroke["color"] = color.lower()          # black is the default and is left out
+            out.append(stroke)
         if points >= MAX_POINTS:
             break
     return out
@@ -548,6 +555,9 @@ class PenHub:
 # What the pane may know about the device. The engine's status also holds the
 # device's address; that stays on the server.
 _DEVICE_KEYS = ("usb", "wifi", "armed", "link", "model", "battery", "awake", "can_post_events")
+# The Supernote apps where a pen stroke is ink. In any other app the pen
+# presses buttons, and the pane says so before Alex draws.
+DRAWING_APPS = ("com.ratta.supernote.note", "com.ratta.supernote.paint")
 _device_cache = {"at": 0.0, "value": None}
 _device_lock = threading.Lock()
 
@@ -566,6 +576,8 @@ def device_info(max_age=20.0):
                                      cwd=d, env=_engine_env(), capture_output=True, text=True, timeout=8)
                 raw = json.loads(out.stdout or "{}")
                 value = {k: raw[k] for k in _DEVICE_KEYS if k in raw}
+                if raw.get("foreground"):
+                    value["drawing_app"] = raw["foreground"] in DRAWING_APPS
             except (OSError, ValueError, subprocess.TimeoutExpired) as e:
                 log.info("sketch device status failed: %s", _scrub(e))
         _device_cache["at"], _device_cache["value"] = time.monotonic(), value

@@ -2,7 +2,7 @@
  *
  * Images, audio, video, 3D models, HTML pages and any other file MIST embedded
  * with `![name](/abs/path)` show up here as tiles, newest first, with a filter
- * row by kind. The drawer reads the chat's own bubbles (the .genimg-wrap,
+ * row by kind. So do the sketches Alex sent from the Sketch pane (sketch.js). The drawer reads the chat's own bubbles (the .genimg-wrap,
  * .genaudio-wrap, .genvideo-wrap, .genmodel-wrap and .genfile elements the
  * markdown pass emits), so it needs no server state, follows the active chat,
  * and stays correct through streaming re-renders and history replays: a
@@ -26,6 +26,7 @@
                  html: "code", pdf: "picture_as_pdf", md: "article", json: "data_object", csv: "table",
                  txt: "notes", zip: "folder_zip", svg: "shapes" };
   const HTML_EXT = /\.(html?|svg)$/i;
+  const SKETCH_PATH = /\/sketches\/sk-\d{8}-\d{6}-[0-9a-f]{6}\.(png|jpe?g|webp)$/i;
   let kind = "all";
   let timer = 0;
   let lastSig = "";
@@ -53,12 +54,16 @@
     const push = (el, k, src) => {
       if (!src) return;
       const msg = el.closest(".msg");
-      if (!msg || msg.classList.contains("user")) return;
+      if (!msg) return;
       const path = pathOf(src);
+      // Of what Alex sent, only his sketches are artifacts (the Sketch pane,
+      // stored by sketch.py). A pasted screenshot stays out, as before.
+      const sketch = msg.classList.contains("user") && SKETCH_PATH.test(path);
+      if (msg.classList.contains("user") && !sketch) return;
       const key = path || src;
-      const name = path ? (path.split("/").filter(Boolean).pop() || path) : fileBaseName(src);
-      const ext = extOf(name);
-      const item = { kind: k, src, path, name, ext, msg, el, ts: tsOf(msg), html: k === "file" && HTML_EXT.test(name) };
+      const name = sketch ? "Sketch" : path ? (path.split("/").filter(Boolean).pop() || path) : fileBaseName(src);
+      const ext = extOf(sketch ? path : name);
+      const item = { kind: k, src, path, name, ext, msg, el, ts: tsOf(msg), sketch, html: k === "file" && HTML_EXT.test(name) };
       const prev = seen.get(key);
       if (prev) { out[prev] = item; return; }   // later bubble wins; keep one tile per file
       seen.set(key, out.length);
@@ -282,7 +287,7 @@
       if (!isPhone() || e.touches.length !== 1 || !panel.hidden) return;
       const t = e.touches[0];
       if (t.clientX < window.innerWidth - EDGE) return;
-      if (e.target.closest && e.target.closest("input, textarea, select, .genmodel-stage")) return;
+      if (e.target.closest && e.target.closest("input, textarea, select, .genmodel-stage, #sketchPane")) return;
       st = { x: t.clientX, y: t.clientY };
     }, { passive: true });
     document.addEventListener("touchmove", (e) => {

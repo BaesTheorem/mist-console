@@ -2380,8 +2380,10 @@ def sketch_stream():
             yield "retry: 2000\n\n"
             while True:
                 try:
-                    batch = [q.get(timeout=15)]
+                    batch = [q.get(timeout=5)]
                 except queue.Empty:
+                    # Also how a closed pane is noticed: the write after the
+                    # page went away fails, and the hub loses its subscriber.
                     yield ": keepalive\n\n"
                     continue
                 try:

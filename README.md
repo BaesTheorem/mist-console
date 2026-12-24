@@ -501,7 +501,7 @@ Each viewer renders straight into its own WebGL canvas. WebKit permits approxima
 
 ### Artifacts drawer
 
-The `perm_media` button in the top bar opens a drawer of everything MIST made in the active chat: every image, audio clip, video, 3D model, HTML page and other file she embedded with `![name](/abs/path)`. `static/artifacts.js` reads the chat's own bubbles (the `.genimg-wrap`, `.genaudio-wrap`, `.genvideo-wrap`, `.genmodel-wrap` and `.genfile` elements the markdown pass emits), so the drawer needs no server state, follows the active chat, and stays correct through stream re-renders and replays (a `MutationObserver` on the transcript schedules a rescan). One tile per distinct file, newest first, with a filter row by kind and a count on the button.
+The `perm_media` button in the top bar opens a drawer of everything MIST made in the active chat, and of each sketch that Alex sent from the Sketch pane: every image, audio clip, video, 3D model, HTML page and other file she embedded with `![name](/abs/path)`. `static/artifacts.js` reads the chat's own bubbles (the `.genimg-wrap`, `.genaudio-wrap`, `.genvideo-wrap`, `.genmodel-wrap` and `.genfile` elements the markdown pass emits), so the drawer needs no server state, follows the active chat, and stays correct through stream re-renders and replays (a `MutationObserver` on the transcript schedules a rescan). One tile per distinct file, newest first, with a filter row by kind and a count on the button.
 
 A tile's thumbnail opens the artifact: a lightbox for an image, a preview for an HTML page, the message itself for the rest. Its buttons jump to the message and save the file. A 3D tile shows the viewer's current frame (`MistModel.snapshotPNG`).
 
@@ -562,6 +562,28 @@ way speech does.
   Console too, so the .app carries `NSBluetoothAlwaysUsageDescription`. Without it
   macOS kills the process with exit 134 and no message. The first Bluetooth call
   after a rebuild asks once (System Settings > Privacy & Security > Bluetooth).
+
+## Sketch pane (the Supernote's pen as an input for MIST)
+
+The **draw** button in the composer opens a page adjacent to the chat. Three sources put ink on the page:
+
+- The Supernote's pen. The server starts the [supernote-pen](https://github.com/BaesTheorem/supernote-pen) engine (`python -m snpen stream`) when the first pane opens. It sends the lines of the engine to the page on `GET /sketch/stream` (SSE). Each message is a JSON array of the lines that waited. A stroke on the device shows at the same position on the page, with its pressure. A ring shows where the pen is when it does not touch the screen.
+- A mouse or a finger on the page itself. This needs no Supernote.
+- The screen of the Supernote, with the **Device page** button. `GET /sketch/page` returns it as a PNG (approximately 1 s), and the pane puts it behind the ink. Use it to send a page that you wrote on the device, with the ink, the eraser and the template of the device.
+
+**Attach** puts the page in the composer as an image. **Send** attaches the page and sends the message. A picture that you drop on the pane goes behind the ink, so that you can put marks on it.
+
+A send carries the strokes of each sketch (`sketches` in `POST /send`). The server writes two files to `data/sketches/` for each sketch: `sk-<date>-<time>-<id>.png`, and `sk-<date>-<time>-<id>.strokes.json` in the format `mist-sketch/1`. Each point in the second file is `[u, v, pressure, t]`. `u` and `v` are fractions of the page, and `t` is in milliseconds. The copy of the message that MIST gets gives the paths of the two files. The chat shows only the text and the picture. The artifacts drawer shows each sketch that was sent.
+
+**Tablet mode** gives the pointer of the Mac to the pen, with pressure. Use it for drawing apps other than the Console. Only a request from this Mac can change the mode (`POST /sketch/tablet`). The page takes no pen ink while tablet mode is on. The engine stops tablet mode after 10 minutes with no pen. A mark on the composer button shows that the mode is on while the pane is closed.
+
+The pen also operates the app that the Supernote shows. Thus, when the device shows an app that is not for ink, the pane tells you to open an empty page in the Notes app.
+
+`sketch.py` writes the sketch files and contains the hub (`PenHub`). The hub operates one engine for all open panes. It stops the engine 20 s after the last pane closes, and starts it again if it stops while a pane is open. A page that reads too slowly loses the hover lines first. Then it gets one `lag` line as a replacement for the lines that waited. No line that goes to a page contains a network address or a serial number.
+
+`MIST_SNPEN_DIR` gives the engine folder. The default is `~/Documents/supernote-pen`. An empty value means that there is no engine. `tests/conftest.py` sets it empty, so no test starts the engine. Without the engine, the pointer is the only source of ink. Tests: `tests/test_sketch.py`, with `tests/fake_snpen.py` as the engine.
+
+The pane has the look of the chat. The page is white in each theme, because the page is the picture that MIST gets.
 
 ## Share links (public read-only snapshots)
 
@@ -831,6 +853,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Chat about an Operations item | **Ask MIST** in the top bar (key `c`), **Chat** in the detail pane, a chat icon on each row and finding | the same controls. **Ask MIST** is an icon in the top bar, and the row icon is in the job's sheet, not on its card |
 | Chat streams | every visited chat keeps its stream open, so the rail sees a turn another client starts | the active chat and busy chats stream; an idle chat closes its stream a few seconds after you leave it (six-connection limit) and resumes on return, so its rail dot does not show a turn started elsewhere until you open it |
 | Phone numbers in replies | a North American number with separators (816-994-7380, (816) 994-7380) is a `tel:` link. A click opens the Phone app, which places the call through the iPhone. Right-click gives **Call** and **Copy number**. Numbers in code stay plain | a tap opens the dialer (the iOS shell hands `tel:` to the system); the long-press sheet is unchanged |
+| Sketch pane | **draw** button in the composer. The pane is a column beside the chat, with the Supernote's pen, pointer drawing, the device page and tablet mode | **Sketch** row in the chat-details sheet. The pane fills the screen, and a finger puts ink on the page (a stroke that starts at an edge does not open a drawer). **Attach** closes the pane, so that the composer shows. No pen link, no device page and no tablet mode |
 
 ## Archive tier (data/ growth)
 
@@ -846,7 +869,7 @@ Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-min
 
 ## Tests
 
-`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (232 tests, approximately 7 s).
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (321 tests, approximately 25 s).
 
 `tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
 
@@ -866,6 +889,7 @@ The page in that window counts as visible only because the scripts turn the occl
   an install path -- the CLI has migrated homes before and took every pinned
   caller down with it.
 - `uv` (self-installs `flask`, `pywebview`/`pyobjc` on first run).
+- Optional: the [supernote-pen](https://github.com/BaesTheorem/supernote-pen) engine, for the pen in the Sketch pane. It runs under the Console's own Python and needs `adb` (`brew install android-platform-tools`).
 - Reuses `mist-terminal/mist-persona.md` from the harness for MIST's voice.
 
 ## Privacy / legibility

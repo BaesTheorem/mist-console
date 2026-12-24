@@ -155,6 +155,10 @@ if(_rw>=120&&_rw<=560&&_rw!==196)document.documentElement.style.setProperty("--r
          Lives inside #logs so it tracks the log area, not the window. -->
     <aside id="progDock" hidden></aside>
   </main>
+  <!-- The Sketch pane (sketch.js): a page to draw on with the Supernote's pen,
+       a mouse or a finger, sent to MIST as a picture with its strokes. Built
+       on first open. A full-screen sheet on a phone. -->
+  <aside id="sketchPane" aria-label="Sketch" hidden></aside>
   <!-- Panes a mod opens ($.ui.open): one dock, tabs when several. Drawn from
        ui_render trees (mods.js); hidden while no pane is open. -->
   <aside id="paneDock" hidden>
@@ -354,6 +358,7 @@ if(_rw>=120&&_rw<=560&&_rw!==196)document.documentElement.style.setProperty("--r
   <md-icon-button id="shareBtn" touch-target="none" title="Share this chat · publish a read-only snapshot at a private link" aria-label="Share this chat"><md-icon>share</md-icon></md-icon-button>
   <md-icon-button id="bookmarksBtn" touch-target="none" title="Bookmarks · saved messages, this chat and all chats" aria-label="Bookmarks"><md-icon>bookmarks</md-icon></md-icon-button>
   <md-icon-button id="fileBtn" touch-target="none" title="Attach a file (inserts its path)" aria-label="Attach a file"><md-icon>attach_file</md-icon></md-icon-button>
+  <md-icon-button id="sketchBtn" touch-target="none" title="Sketch · draw for MIST with the Supernote's pen, or a mouse" aria-label="Sketch" aria-pressed="false"><md-icon>draw</md-icon></md-icon-button>
   <textarea id="input" rows="1" placeholder="Talk to MIST…  (Enter to send · Shift+Enter for newline)"></textarea>
   <md-icon-button id="voiceBtn" touch-target="none" title="Conversation mode · talk to MIST and hear her answer" aria-label="Conversation mode" aria-pressed="false"><md-icon>graphic_eq</md-icon></md-icon-button>
   <md-icon-button id="pauseBtn" touch-target="none" data-mode="off" title="Pause gracefully  (Shift+Esc)" aria-label="Pause gracefully" hidden><md-icon id="pauseIcon">pause</md-icon></md-icon-button>
@@ -376,5 +381,6 @@ if(_rw>=120&&_rw<=560&&_rw!==196)document.documentElement.style.setProperty("--r
 <script src="voice.js"></script>
 <script src="mods.js"></script>
 <script src="artifacts.js"></script>
+<script src="sketch.js"></script>
 </body>
 </html>
