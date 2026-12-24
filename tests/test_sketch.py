@@ -380,6 +380,19 @@ def test_a_send_asks_the_pane_for_the_strokes_of_its_sketches():
     assert "{ sketches: out }" in _read("sketch.js")
 
 
+def test_a_tap_on_the_toolbar_of_the_supernote_is_not_ink_in_the_pane():
+    js = _read("sketch.js")
+    down = js[js.index('case "d":'):js.index('case "m":')]
+    # The engine marks a contact that starts on a control of the device's app.
+    # The pane leaves the branch before it opens a stroke, so the tap draws nothing.
+    assert "if (o.ui) {" in down
+    marked = down[down.index("if (o.ui) {"):]
+    assert marked.index("return;") < marked.index('begin("pen"')
+    # With no open stroke, the moves of that contact only move the cursor.
+    move = js[js.index('case "m":'):js.index('case "u":')]
+    assert move.index("if (!st.pen)") < move.index("extend(st.pen")
+
+
 def test_the_phone_gets_the_pane_from_the_chat_sheet_and_not_from_the_composer():
     css, js = _read("style.css"), _read("app.js")
     assert "#bookmarksBtn, #sketchBtn { display: none; }" in css

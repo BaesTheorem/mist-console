@@ -214,13 +214,16 @@
       case "d":
         if (st.tablet.on) return;
         endPen();
+        // A contact that starts on a control of the Supernote's app (its toolbar)
+        // is a command for that app. The engine marks it, and it is not ink.
+        if (o.ui) { hover(o.u, o.v, true); return; }
         penClock = performance.now() - (o.t || 0);
         st.pen = begin("pen", o.u, o.v, o.p, Math.round(penClock + (o.t || 0)));
         drawPart(ui.ink.getContext("2d"), st.pen, 0);
         hover(o.u, o.v, true);
         return;
       case "m":
-        if (!st.pen) return;
+        if (!st.pen) { hover(o.u, o.v, true); return; }
         extend(st.pen, o.u, o.v, o.p, Math.round(penClock + (o.t || 0)));
         hover(o.u, o.v, true);
         return;

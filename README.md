@@ -579,6 +579,8 @@ A send carries the strokes of each sketch (`sketches` in `POST /send`). The serv
 
 The pen also operates the app that the Supernote shows. Thus, when the device shows an app that is not for ink, the pane tells you to open an empty page in the Notes app.
 
+A tap on the toolbar of the Notes app is a command for that app, and the device makes no ink from it. The engine reads the position of the toolbar from the device and marks a contact that starts there (`"ui":1` on its `d` line). The pane moves the cursor for such a contact and draws no ink. A tap in a menu of the toolbar has no mark, so it shows as ink. The **Undo** button removes it.
+
 `sketch.py` writes the sketch files and contains the hub (`PenHub`). The hub operates one engine for all open panes. It stops the engine 20 s after the last pane closes, and starts it again if it stops while a pane is open. A page that reads too slowly loses the hover lines first. Then it gets one `lag` line as a replacement for the lines that waited. No line that goes to a page contains a network address or a serial number.
 
 `MIST_SNPEN_DIR` gives the engine folder. The default is `~/Documents/supernote-pen`. An empty value means that there is no engine. `tests/conftest.py` sets it empty, so no test starts the engine. Without the engine, the pointer is the only source of ink. Tests: `tests/test_sketch.py`, with `tests/fake_snpen.py` as the engine.
@@ -869,7 +871,7 @@ Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-min
 
 ## Tests
 
-`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (321 tests, approximately 25 s).
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (322 tests, approximately 25 s).
 
 `tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
 
