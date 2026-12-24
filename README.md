@@ -573,6 +573,8 @@ The **draw** button in the composer opens a page adjacent to the chat. Three sou
 
 **Attach** puts the page in the composer as an image. **Send** attaches the page and sends the message. A picture that you drop on the pane goes behind the ink, so that you can put marks on it.
 
+The ink that you did not send is only in the page. A reload of the page discards it, and this includes the reload that the memory watchdog requests (`POST /ui/reload`).
+
 A send carries the strokes of each sketch (`sketches` in `POST /send`). The server writes two files to `data/sketches/` for each sketch: `sk-<date>-<time>-<id>.png`, and `sk-<date>-<time>-<id>.strokes.json` in the format `mist-sketch/1`. Each point in the second file is `[u, v, pressure, t]`. `u` and `v` are fractions of the page, and `t` is in milliseconds. The copy of the message that MIST gets gives the paths of the two files. The chat shows only the text and the picture. The artifacts drawer shows each sketch that was sent.
 
 **Tablet mode** gives the pointer of the Mac to the pen, with pressure. Use it for drawing apps other than the Console. Only a request from this Mac can change the mode (`POST /sketch/tablet`). The page takes no pen ink while tablet mode is on. The engine stops tablet mode after 10 minutes with no pen. A mark on the composer button shows that the mode is on while the pane is closed.
