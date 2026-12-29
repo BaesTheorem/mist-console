@@ -1,5 +1,6 @@
 #!/bin/bash
 # run-routine-catchup.sh <routine-dir> <HH:MM> [cutoff-HH:MM]
+# run-routine-catchup.sh <routine-dir> <HH:MM> weekly:<weekday>:<grace-hours>
 # Wrapper around run-routine.sh for routines that SHOULD catch up on wake if the
 # machine was asleep at their scheduled time (e.g. the morning briefing: a late
 # briefing beats no briefing). Runs at most once per calendar day, and only the
@@ -19,22 +20,72 @@
 # tries again. Give the plist some later slots for that. ROUTINE_DAY_ATTEMPTS
 # (default 3) limits the attempts in one day, and one banner says when the
 # limit is reached.
+#
+# Weekly form, for a routine with one run each week: the slot is the last
+# <weekday> (0 = Sunday, as in launchd) at <HH:MM>. A fire runs the routine when
+# no run completed on or after the slot's day and the slot is not older than
+# <grace-hours>. So the plist can hold retry slots on the slot's day and on the
+# next day, and a fire on a different day does not run a second review. A fire
+# after the window sends one banner for that week, so that a week with no run is
+# not silent. Added 2026-12-29: the weekly review had one slot and no wrapper,
+# and a 5-minute network outage at that slot on 2026-12-27 lost the week.
 set -e
 DIR="$1"
 SCHED="$2"                 # e.g. "08:00"
-CUTOFF="$3"                # optional latest run time, e.g. "18:00"; empty = no ceiling
-[ -n "$DIR" ] && [ -n "$SCHED" ] || { echo "usage: run-routine-catchup.sh <dir> <HH:MM> [cutoff-HH:MM]"; exit 2; }
+CUTOFF="$3"                # optional: latest run time ("18:00"), or weekly:<weekday>:<grace-hours>
+[ -n "$DIR" ] && [ -n "$SCHED" ] || { echo "usage: run-routine-catchup.sh <dir> <HH:MM> [cutoff-HH:MM | weekly:<weekday>:<grace-hours>]"; exit 2; }
 
 today=$(date +%Y-%m-%d)
 now_epoch=$(date +%s)
 sched_epoch=$(date -j -f "%Y-%m-%d %H:%M" "$today $SCHED" +%s)
 
+# Weekly form: move the slot from today to the last <weekday> at SCHED.
+slot_day=""
+if [[ "$CUTOFF" =~ ^weekly:([0-6]):([0-9]+)$ ]]; then
+	weekday="${BASH_REMATCH[1]}"
+	grace_h="${BASH_REMATCH[2]}"
+	back=$(( ( $(date +%w) - weekday + 7 ) % 7 ))
+	slot_day=$(date -v-"${back}"d +%Y-%m-%d)
+	sched_epoch=$(date -j -f "%Y-%m-%d %H:%M" "$slot_day $SCHED" +%s)
+	if [ "$now_epoch" -lt "$sched_epoch" ]; then
+		# Today is the weekday, but SCHED has not come: the last slot was 7 days ago.
+		slot_day=$(date -v-"$(( back + 7 ))"d +%Y-%m-%d)
+		sched_epoch=$(date -j -f "%Y-%m-%d %H:%M" "$slot_day $SCHED" +%s)
+	fi
+	CUTOFF=""
+elif [[ "$CUTOFF" == weekly:* ]]; then
+	echo "usage: weekly:<weekday 0-6>:<grace-hours>, got '$CUTOFF'"; exit 2
+fi
+
 marker_dir="${ROUTINE_MARKER_DIR:-$HOME/.mist/routine-markers}"
 marker="$marker_dir/$DIR.lastrun"
 mkdir -p "$marker_dir"
+notify="${ROUTINE_NOTIFY:-$HOME/Documents/Exobrain harness/mist-voice/bin/mist-notify}"
 
-# Already ran today? Don't run again — "only the latest one".
-if [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$today" ]; then
+last=""
+[ -f "$marker" ] && last=$(cat "$marker" 2>/dev/null || true)
+[[ "$last" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || last=""
+
+if [ -n "$slot_day" ]; then
+	# A run on or after the slot's day is this week's run. (ISO dates sort as text.)
+	if [ -n "$last" ] && [ ! "$last" \< "$slot_day" ]; then
+		echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR. Ran $last, which covers the slot of $slot_day $SCHED."
+		exit 0
+	fi
+	if [ "$now_epoch" -gt $(( sched_epoch + grace_h * 3600 )) ]; then
+		missed="$marker_dir/$DIR.missed"
+		if [ "$(cat "$missed" 2>/dev/null)" != "$slot_day" ]; then
+			echo "$slot_day" > "$missed.tmp" && mv "$missed.tmp" "$missed"
+			if [ -x "$notify" ]; then
+				"$notify" "$DIR did not run for the week of $slot_day. Its slot was $SCHED and the ${grace_h}-hour window is closed. Start it from a chat if you want it." \
+					"MIST routine missed its week" Basso "$HOME/Library/Logs/mist-routines.log" --discord || true
+			fi
+		fi
+		echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR. The slot of $slot_day $SCHED is older than ${grace_h} h. No run."
+		exit 0
+	fi
+elif [ "$last" = "$today" ]; then
+	# Already ran today: no second run.
 	echo "[$(date '+%Y-%m-%d %H:%M:%S')] SKIP $DIR — already ran today ($today)."
 	exit 0
 fi
@@ -107,7 +158,6 @@ a_n=$((a_n + 1))
 printf '%s %s\n' "$today" "$a_n" > "$attempts_file.tmp" && mv "$attempts_file.tmp" "$attempts_file"
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] RUN $DIR — scheduled $SCHED, Δ ${diff_min}m (catch-up ok), attempt $a_n/$max_day today."
 runner="${ROUTINE_RUNNER:-$(cd "$(dirname "$0")" && pwd)/run-routine.sh}"
-notify="${ROUTINE_NOTIFY:-$HOME/Documents/Exobrain harness/mist-voice/bin/mist-notify}"
 set +e
 ROUTINE_SIGNAL_TRANSIENT=1 /bin/bash "$runner" "$DIR"
 rc=$?

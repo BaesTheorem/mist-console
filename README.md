@@ -443,6 +443,8 @@ Sleep does not make a job late. The count starts again at the last wake, at an a
 
 A routine is a `SKILL.md` file in `~/.claude/scheduled-tasks/<name>/`. `run-routine.sh <name>` gives the body of the file to `claude -p` in the harness folder, with `MIST_UNATTENDED=1` set. `run-routine-catchup.sh <name> <HH:MM> [cutoff]` puts a day marker around that run. A job that launchd starts after sleep then runs one time for the day, and not before its hour.
 
+For a routine with one run each week, the third argument is `weekly:<weekday>:<grace-hours>` (0 is Sunday). The slot is then the last such weekday at `<HH:MM>`. A fire runs the routine only when no run covers that slot and the slot is not older than the grace time. Thus the plist can hold retry fires on the slot's day and on the next day. A fire after the window runs nothing and sends one banner for that week. The weekly review uses `weekly:0:30`.
+
 The frontmatter of the file tells the runner how to treat the routine:
 
 | Key | Effect |

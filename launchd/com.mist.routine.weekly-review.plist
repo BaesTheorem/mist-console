@@ -8,8 +8,10 @@
 	<array>
 		<string>/Users/alexhedtke/.local/bin/mist-launch</string>
 		<string>/bin/bash</string>
-		<string>/Users/alexhedtke/Documents/mist-console/run-routine.sh</string>
+		<string>/Users/alexhedtke/Documents/mist-console/run-routine-catchup.sh</string>
 		<string>weekly-review</string>
+		<string>16:00</string>
+		<string>weekly:0:30</string>
 	</array>
 	<key>RunAtLoad</key>
 	<false/>
@@ -17,15 +19,77 @@
 	<string>/Users/alexhedtke/Library/Logs/mist-routines.log</string>
 	<key>StandardOutPath</key>
 	<string>/Users/alexhedtke/Library/Logs/mist-routines.log</string>
+	<!-- One run each week. The slot is Sunday 16:00. The later Sunday and Monday fires
+	     are retries: run-routine-catchup.sh runs the routine only while no run covers
+	     the slot and the slot is less than 30 hours old. The Tuesday fire runs nothing.
+	     It sends one banner when the week had no run. -->
 	<key>StartCalendarInterval</key>
-	<dict>
-		<key>Hour</key>
-		<integer>16</integer>
-		<key>Minute</key>
-		<integer>0</integer>
-		<key>Weekday</key>
-		<integer>0</integer>
-	</dict>
+	<array>
+		<dict>
+			<key>Weekday</key>
+			<integer>0</integer>
+			<key>Hour</key>
+			<integer>16</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>0</integer>
+			<key>Hour</key>
+			<integer>17</integer>
+			<key>Minute</key>
+			<integer>30</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>0</integer>
+			<key>Hour</key>
+			<integer>19</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>0</integer>
+			<key>Hour</key>
+			<integer>21</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>1</integer>
+			<key>Hour</key>
+			<integer>8</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>1</integer>
+			<key>Hour</key>
+			<integer>12</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>1</integer>
+			<key>Hour</key>
+			<integer>18</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+		<dict>
+			<key>Weekday</key>
+			<integer>2</integer>
+			<key>Hour</key>
+			<integer>9</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+	</array>
 	<!-- Login Items shows the job under this app instead of its executable's name;
 	     only honored because mist-launch is signed by the same team. -->
 	<key>AssociatedBundleIdentifiers</key>

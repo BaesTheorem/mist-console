@@ -362,6 +362,91 @@ def test_catchup_before_the_slot_and_after_the_cutoff_do_not_run(tree):
         assert runner_calls(tree) == 0
 
 
+# ---- run-routine-catchup.sh, weekly form ---------------------------------------------
+
+def weekly(tree: Tree, days_back: int, grace_hours: int, sched: str = "00:00", **env: str):
+    """A fire for a weekly slot whose weekday was `days_back` days ago."""
+    weekday = (int(time.strftime("%w")) - days_back) % 7
+    return tree.catchup(sched=sched, cutoff=f"weekly:{weekday}:{grace_hours}", **env)
+
+
+def day(days_back: int) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(time.time() - days_back * 86400))
+
+
+def test_weekly_runs_one_time_for_a_slot(tree):
+    env = stub_runner(tree, 0)
+    assert weekly(tree, 0, 30, **env).returncode == 0
+    assert (tree.markers / "demo.lastrun").read_text().strip() == day(0)
+    weekly(tree, 0, 30, **env)                           # a retry slot later the same day
+    assert runner_calls(tree) == 1
+
+
+def test_weekly_retries_an_incomplete_run_at_the_next_slot(tree):
+    env = stub_runner(tree, 75, 0)                       # the network is down at the first slot
+    assert weekly(tree, 0, 30, **env).returncode == 0
+    assert not (tree.markers / "demo.lastrun").exists()
+    weekly(tree, 0, 30, **env)
+    assert runner_calls(tree) == 2 and (tree.markers / "demo.lastrun").exists()
+
+
+def test_weekly_catches_up_on_the_next_day_inside_the_window(tree):
+    env = stub_runner(tree, 0)
+    weekly(tree, 1, 48, **env)                           # the slot was yesterday 00:00
+    assert runner_calls(tree) == 1
+    weekly(tree, 1, 48, **env)
+    assert runner_calls(tree) == 1                       # the catch-up run covers the slot
+
+
+def test_weekly_run_on_the_slot_day_blocks_the_next_day(tree):
+    env = stub_runner(tree, 0)
+    (tree.markers / "demo.lastrun").write_text(day(1) + "\n")
+    weekly(tree, 1, 48, **env)
+    assert runner_calls(tree) == 0
+    assert tree.recorded("notify") == []
+
+
+def test_weekly_run_before_the_slot_does_not_cover_it(tree):
+    env = stub_runner(tree, 0)
+    (tree.markers / "demo.lastrun").write_text(day(2) + "\n")   # a late run of the week before
+    weekly(tree, 1, 48, **env)
+    assert runner_calls(tree) == 1
+
+
+def test_weekly_past_the_window_does_not_run_and_says_so_one_time(tree):
+    env = stub_runner(tree, 0)
+    weekly(tree, 2, 24, **env)                           # the slot was 2 days ago, the window is 24 h
+    r = weekly(tree, 2, 24, **env)
+    assert runner_calls(tree) == 0
+    assert "older than 24 h" in r.stdout
+    sent = tree.recorded("notify")
+    assert len(sent) == 1 and "did not run for the week of " + day(2) in sent[0]
+    assert "--discord" in sent[0]
+
+
+def test_weekly_slot_later_today_means_the_slot_of_last_week(tree):
+    if int(time.strftime("%H")) >= 23:
+        pytest.skip("needs a time of day before 23:59")
+    env = stub_runner(tree, 0)
+    r = weekly(tree, 0, 30, sched="23:59", **env)        # 7 days and some hours ago
+    assert runner_calls(tree) == 0
+    assert day(7) in r.stdout
+
+
+def test_weekly_bad_argument_is_refused(tree):
+    env = stub_runner(tree, 0)
+    r = tree.catchup(cutoff="weekly:7:30", **env)
+    assert r.returncode == 2 and runner_calls(tree) == 0
+
+
+def test_a_marker_that_is_not_a_date_does_not_block_the_run(tree):
+    env = stub_runner(tree, 0)
+    (tree.markers / "demo.lastrun").write_text("garbage\n")
+    weekly(tree, 0, 30, **env)
+    assert tree.catchup(name="demo2", **env).returncode == 0
+    assert runner_calls(tree) == 2
+
+
 def test_catchup_and_runner_together(tree):
     """The two real scripts in one chain: a session with no output, then one with it."""
     rel = tree.postcheck("second", '[ "$(cat "' + str(tree.stubs) + '/calls.count")" -ge 3 ]')
