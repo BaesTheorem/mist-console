@@ -1,10 +1,8 @@
 """A chat that waits on Alex says so in its meta (`waiting`), which the rail
 marker of each page shows.
 
-- An open card and a mode ask count at once. A decision banner (mist-ask) and
-  a question at the end of a turn count from the end of the turn.
-- His next message clears the decision and the question. A look at the chat
-  clears the question only.
+- An open card and a mode ask count at once.
+- A finished turn does not count, whatever its last line asks.
 - Each change reaches the registry feed one time, and the state outlives a
   restart.
 """
@@ -16,9 +14,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import app  # noqa: E402  (conftest.py sets the data folder first)
-import bridge  # noqa: E402
-
-client = app.app.test_client()
+import bridge
 
 
 def _session(monkeypatch):
@@ -26,13 +22,6 @@ def _session(monkeypatch):
     s.pushed = []
     monkeypatch.setattr(bridge, "on_activity", lambda x: s.pushed.append(x.waiting()))
     return s
-
-
-def test_last_line_decides_a_question():
-    yes = ["Which one?", "Done.\n\nShip it now?", "**Approve the push?**", "Go on (y/n)?\n\n", '"Ready?"', "好吗？"]
-    no = ["", None, "Done.", "Is it? Yes, it is.", "Why?\n\nBecause of the lock.", "```\nwhat?\n```\nAll set."]
-    assert all(bridge.ends_with_question(t) for t in yes)
-    assert not any(bridge.ends_with_question(t) for t in no)
 
 
 def test_a_card_counts_at_once_and_each_change_is_pushed_once(monkeypatch):
@@ -58,64 +47,39 @@ def test_a_mode_ask_counts_until_the_pick(monkeypatch):
     assert s.pushed == ["mode", ""]
 
 
-def test_a_decision_counts_from_the_end_of_the_turn(monkeypatch):
+def test_a_card_outranks_a_mode_ask(monkeypatch):
     s = _session(monkeypatch)
-    s._turn_active = True
-    s.await_answer()
-    assert s.waiting() == "" and s.pushed == []     # the turn still runs
-    s._turn_active = False
-    assert s.waiting() == "ask"
-    s.seen()
-    assert s.waiting() == "ask"                     # a look is not an answer
-
-
-def test_a_look_clears_a_question_only(monkeypatch):
-    s = _session(monkeypatch)
-    s.question_at = 1.0
-    assert s.waiting() == "question"
-    s._sync_waiting()
-    s.seen()
-    assert s.waiting() == "" and s.pushed == ["question", ""]
-
-
-def test_a_card_outranks_the_rest(monkeypatch):
-    s = _session(monkeypatch)
-    s.question_at = s.ask_at = s.mode_ask = 1.0
+    s.mode_ask = 1.0
     assert s.waiting() == "mode"
     s._pending_perms["r"] = {}
     assert s.waiting() == "card"
 
 
-def test_meta_and_routes(monkeypatch):
-    s = bridge.ClaudeSession(id="s1", autostart=False)
-    monkeypatch.setattr(app, "_sessions", {"s1": s})
-    monkeypatch.setattr(app, "_save_meta", lambda: None)
-    assert app._session_meta("s1", s)["waiting"] == ""
-    assert client.post("/sessions/s1/ask").get_json() == {"ok": True}
-    assert client.post("/sessions/nope/ask").status_code == 404
-    assert app._session_meta("s1", s)["waiting"] == "ask"
-    s.ask_at, s.question_at = None, 5.0
-    # On screen with the window behind another app: not read yet.
-    client.post("/active-chat", json={"sid": "s1", "focused": False})
-    assert s.waiting() == "question"
-    client.post("/active-chat", json={"sid": "s1", "focused": True})
-    assert s.waiting() == ""
+def test_a_finished_turn_that_asks_does_not_call(monkeypatch):
+    """2026-12-29: 12 chats called at the same time, each with an optional next
+    step in a mist-ask banner or a closing question, and none was blocked."""
+    s = _session(monkeypatch)
+    s._turn_active = True
+    s._broadcast = lambda ev: None
+    out = json.dumps({"type": "result", "is_error": False, "result": "Done.\n\nShip it now?"})
+    s.proc = type("P", (), {"stdout": iter([out + "\n"])})()
+    s._read_stdout(s.proc)
+    assert s._turn_active is False      # the result was handled
+    assert s.waiting() == "" and not any(s.pushed)
 
 
-def test_the_state_outlives_a_restart(monkeypatch, tmp_path):
+def test_old_question_marks_in_the_saved_meta_do_not_call(monkeypatch, tmp_path):
     meta = tmp_path / "sessions.json"
     meta.write_text(json.dumps([
-        {"id": "s1", "title": "asked", "ask_at": 1764958200.0, "claude_session_id": "c1"},
-        {"id": "s2", "title": "question", "question_at": 1764958300.0, "claude_session_id": "c2"},
-        {"id": "s3", "title": "bad value", "ask_at": "yes", "claude_session_id": "c3"},
+        {"id": "s1", "title": "asked", "ask_at": 1764958200.0, "question_at": 1764958300.0, "claude_session_id": "c1"},
+        {"id": "s2", "title": "mode", "mode_ask": 1764958300.0, "claude_session_id": "c2"},
     ]))
     monkeypatch.setattr(app, "SESSIONS_META", str(meta))
     monkeypatch.setattr(app, "_sessions", {})
     monkeypatch.setattr(app, "_order", [])
     app._load_meta()
-    assert app._sessions["s1"].waiting() == "ask"
-    assert app._sessions["s2"].waiting() == "question"
-    assert app._sessions["s3"].waiting() == ""
-    app._save_meta()
+    assert app._session_meta("s1", app._sessions["s1"])["waiting"] == ""
+    assert app._session_meta("s2", app._sessions["s2"])["waiting"] == "mode"
+    app._save_meta_now()
     rows = {r["id"]: r for r in json.loads(meta.read_text())}
-    assert rows["s1"]["ask_at"] == 1764958200.0 and rows["s2"]["question_at"] == 1764958300.0
+    assert "ask_at" not in rows["s1"] and rows["s2"]["mode_ask"] == 1764958300.0

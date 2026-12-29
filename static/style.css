@@ -267,8 +267,8 @@ body.tab-dragging, body.tab-dragging .tab { cursor: grabbing; }
 .tab .dot.live::before { display: none; }
 .tab .dot.live, #phoneStatus .ps-dot.live { clip-path: none; background: none !important; animation: none !important; overflow: visible; }
 .tab .dot.live img, #phoneStatus .ps-dot.live img { width: 26px; height: 26px; margin: -5px; display: block; }
-/* A chat that waits on Alex (Session.waiting in app.js: an open card, a mode ask, a
-   decision banner, a turn that ended on a question). Its marker plays the alert clip,
+/* A chat that waits on Alex (Session.waiting in app.js: an open card or a
+   mode ask). Its marker plays the alert clip,
    hops two times each cycle and sends out a ring. The row takes the warn edge and a
    full-strength title. With no crystal pack the flat rhombus swells in the warn color. */
 .tab.waiting { border-left-color: var(--warn); }

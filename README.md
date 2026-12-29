@@ -151,10 +151,8 @@ The rail marker of a chat calls when the chat cannot continue without you. The m
 | --- | --- | --- |
 | `card` | a permission, question, elicitation or dialog card is open | the card has an answer |
 | `mode` | `mist-ask-mode` asked for a permission mode | you pick a mode or send a message |
-| `ask` | `mist-ask` queued a decision banner (`POST /sessions/<id>/ask`), and the turn ended | you send a message (a banner button sends one) |
-| `question` | the last line of the turn's reply ends with a question mark | you send a message, or you have the chat on screen with the window in front (`POST /active-chat`) |
 
-`ask` and `question` are in `sessions.json`, so a restart keeps them. `prefers-reduced-motion` stops the hop and the ring. Tests: `tests/test_waiting.py`.
+A finished turn that leaves an open question does not call. The `mist-ask` banner and the bell panel carry that question. (Until 2026-12-29 it called, and 12 chats called at the same time with none of them blocked.) The mode ask is in `sessions.json`, so a restart keeps it. `prefers-reduced-motion` stops the hop and the ring. Tests: `tests/test_waiting.py`.
 
 ### MCP panel
 

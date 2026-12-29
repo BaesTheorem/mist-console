@@ -1295,8 +1295,6 @@ const MIST_MARK = '<svg class="mist-ico" viewBox="0 0 12 22" aria-hidden="true">
 const WAITING_WORD = {
   card: "Waits on you: a card needs an answer",
   mode: "Waits on you: pick a permission mode",
-  ask: "Waits on you: a decision",
-  question: "Asked you a question",
 };
 /* ---------- MIST's crystal ----------
    The animated crystal (the mist-anims pack, served from static/anims/<look>/<anim>.webp,
@@ -1400,7 +1398,7 @@ function crystalEmotionFrom(text) {
 function crystalResolve() {
   const s = sessions.get(activeId), now = Date.now();
   if (!s) return { anim: "idle" };
-  if ((s.permCards && s.permCards.size) || (s.waiting && s.waiting !== "question")) return { anim: "alert" };
+  if ((s.permCards && s.permCards.size) || s.waiting) return { anim: "alert" };
   if (s.statusState === "error") return { anim: "error", look: "ember" };
   if (s.statusState === "thinking") return { anim: "thinking" };
   if (s.statusState === "working" || s.activeCount() > 0) return { anim: "loading" };
@@ -2706,13 +2704,9 @@ class Session {
     if (d.parentElement) d.parentElement.classList.toggle("waiting", v.st === "waiting");
   }
   // Why this chat waits on Alex, as the rail shows it. The server decides
-  // (ClaudeSession.waiting in bridge.py): an open card, a mode ask, a decision
-  // banner, or a turn that ended on a question. A question in the chat he has
-  // on screen is read, so it does not call.
-  waitingShown() {
-    if (this.waiting === "question" && this.id === activeId && document.hasFocus()) return "";
-    return this.waiting || "";
-  }
+  // (ClaudeSession.waiting in bridge.py): an open card or a mode ask. A finished
+  // turn that leaves an open question does not call.
+  waitingShown() { return this.waiting || ""; }
   // The rail marker of this chat. A chat that waits on Alex outranks busy and idle.
   dotState() {
     const w = this.waitingShown(), n = this.activeCount();
@@ -5636,11 +5630,6 @@ function reportActiveChat() {
   }).catch(() => {});
 }
 setInterval(reportActiveChat, 30000);
-// The window came to the front: a question in the chat on screen is read now.
-window.addEventListener("focus", () => {
-  const s = sessions.get(activeId);
-  if (s && s.waiting === "question") { reportActiveChat(); s.refreshDot(); }
-});
 window.addEventListener("focus", reportActiveChat);
 reportActiveChat();
 
@@ -7737,10 +7726,7 @@ function applySessionMeta(meta) {
    limit (renderTabs), so that the call is never out of view. */
 function waitingChanged(s) {
   s.refreshDot();
-  if (s.id === activeId) {
-    crystalRefresh();
-    if (s.waiting === "question" && document.hasFocus()) reportActiveChat();   // he reads it now: the server drops the mark
-  }
+  if (s.id === activeId) crystalRefresh();
   syncWaitingPip();
   const tab = tabsEl.querySelector('.tab[data-sid="' + CSS.escape(s.id) + '"]');
   if (s.waiting ? !tab : (tab && tab.dataset.onlyActive)) { _tabsSig = ""; renderTabs(); }

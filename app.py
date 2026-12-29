@@ -368,7 +368,6 @@ def _save_meta_now():
                          "last_activity": s.last_activity, "model": s.model,
                          "permission_mode": s.permission_mode,
                          "mode_ask": s.mode_ask,
-                         "ask_at": s.ask_at, "question_at": s.question_at,
                          "effort": s.effort,
                          "claude_session_id": s.claude_session_id,
                          "import_path": s.import_path, "cwd": s.cwd,
@@ -494,9 +493,6 @@ def _load_meta():
         # An open mode ask outlives a restart (see ClaudeSession.pick_permission).
         ask = m.get("mode_ask")
         _sessions[sid].mode_ask = ask if isinstance(ask, (int, float)) else None
-        for key in ("ask_at", "question_at"):   # why the chat waits on Alex (ClaudeSession.waiting)
-            v = m.get(key)
-            setattr(_sessions[sid], key, v if isinstance(v, (int, float)) else None)
         _order.append(sid)
         try:
             n = int(sid.lstrip("s"))
@@ -1488,9 +1484,6 @@ def active_chat():
         sid = body.get("sid")
         _active_chat = ({"sid": sid, "focused": bool(body.get("focused")),
                          "ts": time.time()} if sid in _sessions else None)
-        if _active_chat and _active_chat["focused"] and _sessions[sid].question_at is not None:
-            _sessions[sid].seen()   # he reads the question now: the rail marker stops calling
-            _save_meta()
         return jsonify({"ok": True})
     if not _active_chat or _active_chat["sid"] not in _sessions:
         return jsonify({})
@@ -1644,19 +1637,6 @@ def mode_ask(sid):
     if not s:
         return jsonify({"ok": False}), 404
     s.await_mode_pick()
-    _save_meta()
-    return jsonify({"ok": True})
-
-
-@app.route("/sessions/<sid>/ask", methods=["POST"])
-def decision_ask(sid):
-    """mist-ask calls this when it queues a decision banner. From the end of
-    the turn the chat waits on Alex, and its rail marker says so, until his
-    next message (a banner button sends one)."""
-    s = _sessions.get(sid)
-    if not s:
-        return jsonify({"ok": False}), 404
-    s.await_answer()
     _save_meta()
     return jsonify({"ok": True})
 
