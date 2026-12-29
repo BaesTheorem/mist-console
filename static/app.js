@@ -6466,6 +6466,17 @@ async function openOpsChat(sid) {
     switchTo(sid);
   } catch (_) {}
 }
+// The Inbox app's "Send to MIST" button on the phone (mist://mail in the iOS
+// app, ConsoleLink.swift): make the chat for that Gmail thread (POST /mail/chat,
+// mailchat.py) and show it. On the Mac the Inbox server makes the chat itself.
+async function openMailChat(d) {
+  try {
+    const r = await (await fetch("/mail/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d || {}) })).json();
+    if (r.ok) await openOpsChat(r.sid);
+    else console.warn("mail chat:", r.error);
+  } catch (e) { console.warn("mail chat:", e); }
+}
+window.openMailChat = openMailChat;
 $("#opsBtn").addEventListener("click", () => openOps());
 $("#opsOpen").addEventListener("click", () => openOps());
 

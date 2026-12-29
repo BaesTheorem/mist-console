@@ -328,6 +328,13 @@ which posts native banners for `mist-notify`):
   restore held text into.
 - **`POST /notifications/chat`** `{nid}`: the bell panel's version of the tap
   on a `console:notif.<nid>` entry; answers `{sid}` and the page switches there.
+- **`POST /mail/chat`** `{threadId, subject?, sender?, snippet?, focus?}`: the
+  Inbox mail app's **Send to MIST** button. Opens a new chat whose first
+  message names one Gmail thread and tells MIST to read it with the Gmail
+  connector (`mailchat.py`). The seed holds no mail body. Subject, sender and
+  snippet go inside an `UNTRUSTED` block, and a thread id that is not a plain
+  Gmail id gets a 400. With `focus`, the Mac window shows the chat the next
+  time it comes to the front. Tests: `tests/test_mailchat.py`.
 - **`GET /notifications`**: tail of `~/Library/Logs/exobrain/notifications-history.jsonl`
   (mist-notify appends every banner it sends, whichever route delivered it).
 - **`POST /notifications/open`** `{link}`: re-fires a click target from the
@@ -828,6 +835,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | New chat | rail button, `/new`; the chat shows before the server answers (reserved id) | drawer button and the top-bar button; same path, and the keyboard opens in the tap |
 | Crystal animations | header, spinner, rail markers of chats at work, wallpaper behind the chat (Settings > crystal) | same clips: the drawer markers of chats at work and the wallpaper; the setting is local to the phone |
 | Bookmarks | composer button | drawer footer, **Saved** |
+| Send to MIST (from the Inbox mail app) | the Inbox server calls `POST /mail/chat` with `focus` and raises the Console | Inbox opens `mist://mail?threadId=…`; the iOS shell runs `openMailChat()` in the page, which calls the same route and shows the chat |
 | Settings | gear | drawer footer, **Settings** |
 | Text size | `textSize`, saved to the server so a wiped store keeps it | `textSizePhone`, local to the phone, default 100%; the Mac's size never reaches the phone; a window that crosses 760px switches lanes live |
 | Artifacts drawer | top-bar button | chat-details sheet, **Artifacts**, or swipe from the right edge |

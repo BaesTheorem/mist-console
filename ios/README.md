@@ -51,6 +51,7 @@ Sources/Views/PairView          first run: scan the QR, paste the link, or type 
 Sources/Views/QRScannerView     AVFoundation QR reader
 Sources/Views/SettingsView      the shell's own settings: addresses, re-pair, forget
 Sources/QuickActions.swift      the icon's long-press "New chat" item -> mist://new
+Sources/Model/ConsoleLink.swift also routes mist://mail?threadId=… (Inbox's "Send to MIST"): a chat about that Gmail thread
 MISTWidget/Sources/MISTWidget   WidgetKit extension: the two launcher widgets
 ```
 

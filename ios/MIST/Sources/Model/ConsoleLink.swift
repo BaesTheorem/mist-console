@@ -136,6 +136,22 @@ final class ConsoleLink: ObservableObject {
         case "new":
             // From the "New chat" widget or the icon's menu: a fresh chat as soon as the page is up.
             pendingScript = "if (typeof createSession === 'function') createSession();"
+        case "mail":
+            // From the Inbox app's "Send to MIST" button: a chat about one Gmail
+            // thread. The page makes it (openMailChat, POST /mail/chat). The
+            // server checks the id and puts the mail's own text in a data block.
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            var fields: [String: String] = [:]
+            for key in ["threadId", "subject", "sender", "snippet"] {
+                if let v = items.first(where: { $0.name == key })?.value, !v.isEmpty { fields[key] = v }
+            }
+            guard fields["threadId"] != nil,
+                  let data = try? JSONSerialization.data(withJSONObject: fields),
+                  let json = String(data: data, encoding: .utf8) else { return false }
+            // JSON is a JavaScript expression but for these two line separators.
+            let safe = json.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+                .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+            pendingScript = "if (typeof openMailChat === 'function') openMailChat(\(safe));"
         default:
             return false
         }

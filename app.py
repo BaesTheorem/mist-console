@@ -3339,6 +3339,34 @@ def ops_chat():
     return jsonify({"ok": True, "sid": sid, "title": title})
 
 
+import mailchat  # noqa: E402
+
+
+@app.route("/mail/chat", methods=["POST"])
+def mail_chat():
+    """The Inbox app's "Send to MIST" button: open a chat whose first message
+    names one Gmail thread and tells MIST to read it (mailchat.py). Body:
+    {threadId, subject?, sender?, snippet?, focus?}. With `focus`, the Mac
+    window shows the chat the next time it comes to the front."""
+    global _pending_focus
+    if not request.is_json:
+        return jsonify({"ok": False, "error": "The request must carry a JSON body."}), 415
+    b = request.get_json(silent=True)
+    d = mailchat.clean(b)
+    if not d:
+        return jsonify({"ok": False, "error": "The thread id is missing or not valid."}), 400
+    title = mailchat.title_for(d)
+    sid = _new_session(warm=False)
+    s = _sessions[sid]
+    s.title = title   # before the send, which names an untitled chat from its text
+    _touch(s)
+    s.send(mailchat.seed(d))
+    _save_meta()
+    if isinstance(b, dict) and b.get("focus") is True:
+        _pending_focus = sid
+    return jsonify({"ok": True, "sid": sid, "title": title})
+
+
 def _image_blocks(content):
     """Base64 image blocks in a message's content, tool results included."""
     for c in content if isinstance(content, list) else ():
