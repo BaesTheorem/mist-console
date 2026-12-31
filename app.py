@@ -364,6 +364,7 @@ def _save_meta_now():
             if not s:
                 continue
             data.append({"id": sid, "title": s.title, "pinned": s.pinned,
+                         "title_auto": bool(s.title_auto),
                          "pin_order": s.pin_order,
                          "last_activity": s.last_activity, "model": s.model,
                          "permission_mode": s.permission_mode,
@@ -482,6 +483,7 @@ def _load_meta():
             effort=m.get("effort") or None,
             import_path=m.get("import_path"), cwd=m.get("cwd") or HARNESS,
             last_activity=m.get("last_activity"), autostart=False)  # dormant
+        _sessions[sid].title_auto = bool(m.get("title_auto"))
         # "archived" used to mean condensed (archive.py). A row written before
         # the split has no "condensed" key, so its "archived" is the old flag.
         if "condensed" in m:
@@ -2069,6 +2071,7 @@ def rename_session(sid):
     if not title:
         return jsonify({"ok": False, "error": "empty"}), 400
     s.title = title[:80]
+    s.title_auto = False   # his name stays: the title generator skips this chat
     _touch(s)
     _save_meta()
     # Keep the CLI's own session title in step (its --resume picker, `claude
@@ -3501,6 +3504,7 @@ def _reaper():
 
 import bridge as _bridge
 _bridge.on_meta_dirty = _save_meta   # let a session persist its claude_session_id on init
+_bridge.on_title = lambda s: (_touch(s), _save_meta())   # the generated title reaches the rail
 _bridge.on_activity = lambda s: _registry_publish({"type": "session_updated",
                                                    "session": _session_meta(s.id, s)})
 _bridge.start_rate_poller(_sessions)   # keep the usage badges' % near-real-time (free read)

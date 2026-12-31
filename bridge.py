@@ -230,6 +230,10 @@ PROGRESS_TERMINAL = ("done", "error", "canceled")
 # id lives only in memory until the 10s periodic saver, and a window close /
 # crash in between reopens the chat empty with its transcript orphaned.
 on_meta_dirty = None
+# Set by app.py: called with the session when the CLI's title generator names
+# a chat (ClaudeSession._ai_title), so the rail and sessions.json follow.
+on_title = None
+TITLE_INIT_WAIT = 45.0   # seconds _ai_title waits for a backend that starts
 # Called with the session when a turn ends (its last_activity just moved), so
 # the registry can tell every open page to re-sort its rail.
 on_activity = None
@@ -811,6 +815,11 @@ class ClaudeSession:
                  pin_order=0, effort=None):
         self.id = id
         self.title = title
+        # True while the title is the cut of the first message that send() gave
+        # it. _ai_title() then replaces it. A title that Alex or a seeded chat
+        # set is never auto, so the generator leaves it alone.
+        self.title_auto = False
+        self._titling = False
         self.pinned = pinned
         self.pin_order = pin_order   # manual sort position among pinned chats
         self.import_path = import_path   # Claude Code jsonl to lazily import on open
@@ -2080,6 +2089,40 @@ class ClaudeSession:
         ok, _ = self.control_call("rename_session", {"title": title[:80], "source": "host"})
         return ok
 
+    def _ai_title(self, text):
+        """Replace the provisional title with a short one from the CLI's own
+        generator (`generate_session_title`, the request behind the TUI's
+        ai-title). It runs beside the turn, off the send path, and costs one
+        small-model call. Probed 2026-12-30 on claude 2.1.358: 0.5 to 1.4 s, also
+        during a turn and on a session started with --name. `persist` stays
+        false because rename_live() then records the result as the session's
+        name, which is the record the CLI's lists read first."""
+        try:
+            deadline = time.time() + TITLE_INIT_WAIT
+            while self.alive and not self._saw_init and time.time() < deadline:
+                time.sleep(0.2)
+            if not (self.alive and self._saw_init):
+                return   # no backend to ask: the next send tries again
+            # The first message, when this is a later try: the provisional title
+            # is its opening, and the current message adds the topic.
+            desc = text if self.title.rstrip("…") in text else self.title + "\n" + text
+            ok, resp = self.control_call("generate_session_title",
+                                         {"description": desc[:4000], "persist": False},
+                                         timeout=30.0)
+            title = resp.get("title") if ok and isinstance(resp, dict) else None
+            title = " ".join(title.split())[:80] if isinstance(title, str) else ""
+            if not title or not self.title_auto:   # no answer, or renamed meanwhile
+                return
+            self.title = title
+            self.title_auto = False
+            self.rename_live(title)
+            if on_title:
+                on_title(self)
+        except Exception as e:  # noqa: BLE001 -- a title must never break a chat
+            logging.getLogger("mist.title").warning("title of %s failed: %s", self.id, e)
+        finally:
+            self._titling = False
+
     def rate_message(self, message_uuid, sentiment, cleared=False):
         """Thumbs up / down on a reply (`message_rated`), the TUI's own rating."""
         if not message_uuid or sentiment not in ("positive", "negative"):
@@ -2574,6 +2617,10 @@ class ClaudeSession:
         if not self.title and not kind:
             t = text or "Screenshot" if paths else (text or url or "New chat")
             self.title = (t[:40] + "…") if len(t) > 40 else t
+            self.title_auto = bool(text)   # nothing to summarize in a bare image or link
+        # A send that still has the provisional title asks again: the first ask
+        # can fail (offline, a backend that died), and the next send catches up.
+        retitle = bool(self.title_auto and text and not kind)
         # Reserve the turn BEFORE broadcasting/writing, under the session lock:
         # once _turn_active is set the reaper (which checks it under the same
         # lock) can no longer put this backend dormant out from under the write.
@@ -2598,7 +2645,11 @@ class ClaudeSession:
             if len(imgs_for_display) > 1:
                 ev["images"] = imgs_for_display
         self._broadcast(ev)
-        return self._write_user(content, ev.get("seq"))
+        ok = self._write_user(content, ev.get("seq"))
+        if ok and retitle and not self._titling:
+            self._titling = True
+            threading.Thread(target=self._ai_title, args=(text,), daemon=True).start()
+        return ok
 
     def _write_user(self, content, seq):
         """Write one user message to the CLI. If this chat's transcript expired,

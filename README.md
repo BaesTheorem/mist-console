@@ -672,6 +672,7 @@ Routes: `POST /sessions/<id>/ui/attach|render|press|input|select|panes|pane-show
 - **Ratings**: thumbs up / down on a reply send `message_rated` with the CLI's own message uuid.
 - **Restore files**: the "history" action on a user message runs `rewind_files` (dry run first, then a confirm strip naming the files), the TUI's /rewind "restore code" without touching the chat.
 - **Session names**: backends spawn with `--name <chat title>` and a rail rename sends `rename_session`, so `claude --resume` and `claude agents` show the Console's titles.
+- **Chat titles**: the first message names a chat with its first 40 characters, then `ClaudeSession._ai_title` asks the CLI's own title generator for a short name (`generate_session_title`, the request behind the TUI's `ai-title` record). The answer arrives in 1 to 3 seconds, also during the turn, and replaces the title in the rail on the Mac and the phone (`session_updated`). `rename_session` then gives the CLI the same name. A title that you typed, and the title of a seeded chat (notification, mail, operations), stays. `title_auto` in `data/sessions.json` marks a title that is still the cut of the message. If the request fails, the next message asks again. Tests: `tests/test_chat_title.py`.
 - **Claude flags** (settings section, `data/flags.json`, `bridge.FLAGS`): the three toggles above, `--chrome`, `--fallback-model`, `--autocompact`, `--max-budget-usd`. A change applies when a chat's backend next starts.
 
 Not wired, on purpose: `--bg` background sessions and `claude agents` (the Console's rail already is that list), `--cloud` / `--teleport` / `--remote-control` (cloud sessions), `--brief` (the model's text already reaches the person here), `--replay-user-messages` (the Console renders its own user bubbles).
@@ -829,6 +830,7 @@ The phone is the same page, so a feature is on the phone the moment it ships, un
 | Feature | Mac | Phone (under 760px, or the iOS shell) |
 | --- | --- | --- |
 | Chat list | rail | drawer (menu button, swipe from the left 20px; not from code, tables or other sideways scrollers, and not while a sheet is up); opens at the top of the list unless the active chat would be below the fold |
+| Generated chat title | replaces the cut of the first message in the rail | same event (`session_updated`): the drawer and the header title |
 | Model, permissions, thinking, usage, share, diff, rename, pin, delete | top-bar badges and cards | chat-details sheet (tap the title; drag it down or tap outside to close) |
 | Message actions | hover icons | long-press sheet (no iOS text selection; **Select text** in the sheet turns it on for that message); code and table Copy buttons always shown (`@media (hover: none)`) |
 | Long chats (folded log) | newest 150 entries live; scroll near the top or click **N earlier messages** | same; the long-press sheet builds a message's buttons |
@@ -881,7 +883,7 @@ Pinned chats (`retention.py`). A pinned chat's countdown is suspended. At 10-min
 
 ## Tests
 
-`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (322 tests, approximately 25 s).
+`uv run --with flask --with pytest --with pillow --with setproctitle python -m pytest tests -q` runs every file in one process (340 tests, approximately 25 s).
 
 `tests/conftest.py` sets `MIST_CONSOLE_DATA_DIR` to a temp folder before the first import of `bridge`, and stops the run if a module still points at `data/`. `bridge` reads the variable one time for each process, and one test file imports it with nothing set. Before the guard, a run of the whole suite loaded the live `sessions.json` and wrote to it (2026-12-05).
 
